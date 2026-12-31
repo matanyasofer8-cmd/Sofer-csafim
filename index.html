@@ -249,6 +249,7 @@
     .file-thumb { height: 150px; background: #f1f5f9; display: grid; place-items: center; overflow: hidden; }
     .file-thumb img { width: 100%; height: 100%; object-fit: cover; }
     .upload-box { border: 2px dashed #cbd5e1; border-radius: 14px; padding: 18px; background: #f8fafc; text-align: center; }
+    .upload-status { margin-top: 10px; font-size: 0.88rem; font-weight: 700; color: var(--indigo-2); min-height: 22px; }
     .toast {
       position: fixed;
       bottom: 20px;
@@ -379,9 +380,10 @@
       let activeTab = "home";
       let statsYear = new Date().getFullYear();
       let statsMonth = new Date().getMonth();
-      let statsRange = "1m"; // "1m" | "1y" | "2y" | "5y"
+      let statsRange = "1m";
       let statsMode = "shared";
       let reportPreview = null;
+      let uploadStatusMsg = "";
       let lastConfirmedCloudTs = 0;
       let isPushing = false;
       let isPulling = false;
@@ -471,7 +473,20 @@
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
           localStorage.setItem(HOUSE_KEY, state.houseCode || "HOME-SOFER");
-        } catch {}
+          return true;
+        } catch {
+          // If storage quota is exceeded (e.g., large uploaded files), trim embedded dataUrls locally
+          try {
+            const slim = Object.assign({}, state, {
+              files: (state.files || []).map(function (f) { return Object.assign({}, f, { dataUrl: "" }); })
+            });
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+            localStorage.setItem(HOUSE_KEY, state.houseCode || "HOME-SOFER");
+            return true;
+          } catch {
+            return false;
+          }
+        }
       }
 
       async function pushCloud() {
@@ -608,7 +623,6 @@
         return "אחר";
       }
 
-      // Automated recurring end-of-month posting & scheduled tasks
       function processRecurringAuto(forceNow) {
         const nowD = new Date();
         const ym = currentMonthKey();
@@ -886,24 +900,87 @@
         if (!f) return;
         const body = f.type && f.type.startsWith("image/") && f.dataUrl
           ? '<img src="' + f.dataUrl + '" style="max-width:100%; border-radius:10px;" />'
-          : '<pre style="white-space:pre-wrap; background:#f8fafc; padding:12px; border-radius:10px;">' + escapeHtml(f.textPreview || "אין תצוגה מקדימה") + '</pre>';
+          : '<pre style="white-space:pre-wrap; background:#f8fafc; padding:12px; border-radius:10px;">' + escapeHtml(f.textPreview || "הקובץ נשמר בארכיון ללא תצוגה מקדימה מוטמעת.") + '</pre>';
         openModal('<h3>' + escapeHtml(f.name) + '</h3>' + body + '<div style="margin-top:12px;"><button class="btn btn-ghost" onclick="closeModal()">סגור</button></div>');
       };
+
+      function splitDelimitedLine(line, delim) {
+        const out = [];
+        let cur = "";
+        let inQuotes = false;
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (ch === '"') {
+            inQuotes = !inQuotes;
+          } else if (ch === delim && !inQuotes) {
+            out.push(cur.trim());
+            cur = "";
+          } else {
+            cur += ch;
+          }
+        }
+        out.push(cur.trim());
+        return out;
+      }
 
       function parseCsvSummary(rawText) {
         const summary = {};
         const cleaned = String(rawText || "").replace(/^\uFEFF/, "");
-        cleaned.split(/\r?\n/).slice(1).forEach(function (line) {
-          if (!line.trim()) return;
-          const delim = line.indexOf(";") !== -1 && line.indexOf(",") === -1 ? ";" : ",";
-          const p = line.split(delim).map(function (s) { return s.trim().replace(/^"|"$/g, ""); });
-          const amt = Math.abs(parseFloat((p[1] || "").replace(/[^\d.-]/g, "")));
-          if (p[0] && !isNaN(amt) && amt > 0) {
-            const cat = CATEGORIES.some(function (c) { return c.id === p[2]; }) ? p[2] : classifyDescription(p[0]);
-            summary[cat] = (summary[cat] || 0) + amt;
+        const lines = cleaned.split(/\r?\n/).filter(function (l) { return l.trim().length > 0; });
+        if (!lines.length) return summary;
+        const sample = lines[0];
+        const delim = sample.indexOf("\t") !== -1 ? "\t" : (sample.indexOf(";") !== -1 && sample.indexOf(",") === -1 ? ";" : ",");
+
+        lines.forEach(function (line, idx) {
+          const p = splitDelimitedLine(line, delim);
+          if (p.length < 2) return;
+          // Try finding numeric amount column (handles negatives like -120.50 or ₪120)
+          let amtIdx = -1;
+          let amt = NaN;
+          for (let i = p.length - 1; i >= 0; i--) {
+            const cleanedNum = p[i].replace(/[₪,\s]/g, "").replace(/[^\d.-]/g, "");
+            const val = parseFloat(cleanedNum);
+            if (!isNaN(val) && Math.abs(val) > 0 && /\d/.test(p[i])) {
+              amt = Math.abs(val);
+              amtIdx = i;
+              break;
+            }
           }
+          if (amtIdx === -1 || isNaN(amt)) return;
+          const desc = p.filter(function (_, i) { return i !== amtIdx; }).join(" ");
+          if (idx === 0 && /סכום|amount|total|יתרה/i.test(desc)) return;
+          const catHint = p.find(function (cell) { return CATEGORIES.some(function (c) { return c.id === cell; }); });
+          const cat = catHint || classifyDescription(desc);
+          summary[cat] = (summary[cat] || 0) + amt;
         });
         return summary;
+      }
+
+      function isTabularTextFile(file) {
+        const name = (file.name || "").toLowerCase();
+        const type = (file.type || "").toLowerCase();
+        return name.endsWith(".csv") || name.endsWith(".tsv") || name.endsWith(".txt") ||
+          type.includes("csv") || type.includes("excel") || type.startsWith("text/");
+      }
+
+      function readFileAsTextSafe(file) {
+        return new Promise(function (resolve) {
+          if (!file.slice) { resolve(""); return; }
+          const reader = new FileReader();
+          reader.onload = function () { resolve(String(reader.result || "")); };
+          reader.onerror = function () { resolve(""); };
+          reader.readAsText(file, "UTF-8");
+        });
+      }
+
+      function readFileAsDataUrlSafe(file) {
+        return new Promise(function (resolve) {
+          if (!file.type || !file.type.startsWith("image/") || file.size > 2500000) { resolve(""); return; }
+          const reader = new FileReader();
+          reader.onload = function () { resolve(String(reader.result || "")); };
+          reader.onerror = function () { resolve(""); };
+          reader.readAsDataURL(file);
+        });
       }
 
       function buildDonutSvg(catTotals) {
@@ -1120,15 +1197,16 @@
             '<div class="card">' +
               '<h2>העלאת דוח אשראי ופילוח קטגוריות</h2>' +
               '<div class="upload-box">' +
-                '<input type="file" id="reportFileInput" accept="image/*,.pdf,.csv,text/csv" />' +
-                '<div style="color:var(--muted);font-size:0.84rem;margin-top:8px;">תומך בתמונות, PDF ו-CSV (פילוח אוטומטי לקטגוריות לפני ייבוא)</div>' +
+                '<input type="file" id="reportFileInput" accept="image/*,.pdf,.csv,.tsv,.txt,text/csv,text/plain,application/vnd.ms-excel" />' +
+                '<div style="color:var(--muted);font-size:0.84rem;margin-top:8px;">תומך בתמונות, PDF, CSV ו-TXT (פילוח אוטומטי לקטגוריות לפני ייבוא)</div>' +
+                '<div class="upload-status" id="uploadStatus">' + escapeHtml(uploadStatusMsg) + '</div>' +
               '</div>' +
               (reportPreview
                 ? '<div style="margin-top:14px;">' +
                     '<div class="section-header-flex"><strong>קובץ: ' + escapeHtml(reportPreview.fileName) + '</strong><span class="badge-soft" style="color:#0f172a;background:#e2e8f0;">סה״כ לפילוח: ' + formatILS(totalPreview) + '</span></div>' +
                     (rows.length
                       ? '<div class="tx-list" style="margin:10px 0;">' + rows.map(function (r) { return '<div class="tx-item">' + catChip(r[0]) + '<strong>' + formatILS(r[1]) + '</strong></div>'; }).join("") + '</div>'
-                      : '<p style="color:var(--muted);margin:8px 0;">הקובץ נשמר בארכיון. (לקבצי CSV יחושב סיכום אוטומטי לפי קטגוריות.)</p>') +
+                      : '<p style="color:var(--muted);margin:8px 0;">הקובץ נשמר בארכיון. (לקבצי CSV/טקסט יחושב סיכום אוטומטי לפי קטגוריות.)</p>') +
                     (rows.length ? '<button class="btn btn-success" id="importSummaryBtn">ייבא סיכום לפי קטגוריות (נעול)</button>' : '') +
                   '</div>'
                 : '') +
@@ -1235,47 +1313,62 @@
         document.querySelectorAll("[data-range]").forEach(function (btn) {
           btn.onclick = function () { statsRange = btn.dataset.range; render(); };
         });
+
         const fileInput = document.getElementById("reportFileInput");
-        if (fileInput) fileInput.onchange = function (e) {
-          const file = e.target.files && e.target.files[0];
+        if (fileInput) fileInput.onchange = async function (e) {
+          const inputEl = e.target;
+          const file = inputEl.files && inputEl.files[0];
           if (!file) return;
-          const reader = new FileReader();
-          reader.onload = function () {
-            const dataUrl = String(reader.result || "");
-            const finishSave = function (summary, textPreview) {
-              state.files.unshift({
-                id: "f_" + Date.now(),
-                name: file.name,
-                type: file.type,
-                size: file.size,
-                uploadedAt: new Date().toLocaleString("he-IL"),
-                dataUrl: file.size < 1200000 ? dataUrl : "",
-                textPreview: String(textPreview || "").slice(0, 3000)
-              });
-              reportPreview = { fileName: file.name, summary: summary };
-              saveState(true); render(); showToast("הקובץ נשמר");
-            };
-            if (file.name.toLowerCase().endsWith(".csv")) {
-              const csvReader = new FileReader();
-              csvReader.onload = function () {
-                const rawText = String(csvReader.result || "");
-                finishSave(parseCsvSummary(rawText), rawText);
-              };
-              csvReader.onerror = function () { finishSave({}, ""); };
-              csvReader.readAsText(file, "UTF-8");
-              return;
+          uploadStatusMsg = "מעבד את הקובץ " + file.name + "...";
+          const statusEl = document.getElementById("uploadStatus");
+          if (statusEl) statusEl.textContent = uploadStatusMsg;
+
+          try {
+            let summary = {};
+            let textPreview = "";
+            if (isTabularTextFile(file)) {
+              textPreview = await readFileAsTextSafe(file);
+              summary = parseCsvSummary(textPreview);
             }
-            finishSave({}, "");
-          };
-          reader.readAsDataURL(file);
+            const dataUrl = await readFileAsDataUrlSafe(file);
+
+            state.files.unshift({
+              id: "f_" + Date.now(),
+              name: file.name,
+              type: file.type || "file",
+              size: file.size || 0,
+              uploadedAt: new Date().toLocaleString("he-IL"),
+              dataUrl: dataUrl,
+              textPreview: String(textPreview || "").slice(0, 3000)
+            });
+            reportPreview = { fileName: file.name, summary: summary };
+            const countCats = Object.keys(summary).length;
+            uploadStatusMsg = countCats
+              ? "הקובץ הועלה ופולח ל-" + countCats + " קטגוריות."
+              : "הקובץ הועלה ונשמר בארכיון.";
+            saveState(true);
+            render();
+            showToast("הקובץ הועלה");
+          } catch {
+            uploadStatusMsg = "אירעה שגיאה בקריאת הקובץ. נסה קובץ אחר או CSV.";
+            render();
+            showToast("שגיאה בהעלאת הקובץ");
+          } finally {
+            try { inputEl.value = ""; } catch {}
+          }
         };
+
         const importBtn = document.getElementById("importSummaryBtn");
         if (importBtn && reportPreview) importBtn.onclick = function () {
           const today = todayISO();
           Object.entries(reportPreview.summary).forEach(function (entry) {
             if (entry[1] > 0) state.transactions.push({ id:"imp_"+Date.now()+"_"+entry[0], type:"expense", amount:entry[1], category:entry[0], date:today, memberId:state.activeMemberId, description:"דוח - " + entry[0], fromUpload:true });
           });
-          reportPreview = null; saveState(true); window.setTab("home"); showToast("סיכום הדוח יובא בהצלחה");
+          reportPreview = null;
+          uploadStatusMsg = "";
+          saveState(true);
+          window.setTab("home");
+          showToast("סיכום הדוח יובא בהצלחה");
         };
       }
 
