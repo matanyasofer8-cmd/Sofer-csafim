@@ -114,7 +114,7 @@
     }
     .reminder-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
     .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; }
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -213,7 +213,7 @@
     .modal-backdrop.open { display: grid; }
     .modal-box { background: #fff; border-radius: 16px; width: min(560px, 100%); max-height: 90vh; overflow-y: auto; padding: 20px; }
     .bar-row { margin-bottom: 10px; }
-    .bar-meta { display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 4px; }
+    .bar-meta { display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 4px; gap: 8px; }
     .bar-track { height: 11px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
     .bar-fill { height: 100%; border-radius: 999px; }
     .month-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: 8px; margin-bottom: 14px; }
@@ -231,8 +231,15 @@
     .file-thumb img { width: 100%; height: 100%; object-fit: cover; }
     .upload-box { border: 2px dashed #4f46e5; border-radius: 14px; padding: 20px; background: #eef2ff; text-align: center; }
     .upload-status { margin-top: 10px; font-size: 0.92rem; font-weight: 800; color: #1e1b4b; min-height: 22px; }
+    .summary-cat-card {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+      background: #f8fafc;
+      margin-bottom: 10px;
+    }
     .breakdown-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
-    .breakdown-table th, .breakdown-table td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: right; }
+    .breakdown-table th, .breakdown-table td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: right; vertical-align: middle; }
     .breakdown-table th { color: var(--muted); font-weight: 700; background: #f8fafc; }
     .toast {
       position: fixed; bottom: 20px; left: 20px; background: #0f172a; color: #fff;
@@ -513,15 +520,38 @@
         }
         let category = "אחר";
         if (/פז|סונול|דור אלון|דלק|ten|yellow|מנטה|תחנת דלק|בנזין|סולר|אלונית/.test(t)) category = "דלק";
-        else if (/זארה|קסטרו|פוקס|h&m|רנואר|נייקי|אדידס|גולף|קרייזי|בגדים|אופנה|נעליים|hoodies|terminal x|תמנון|דלתא|עדיקה|שילב|קיווי|אורגניק/.test(t)) category = "ביגוד";
-        else if (/ארומה|גולדה|קפה|אספרסו|מסעדה|ביסטרו|המבורגר|פיצה|סושי|בר|גלידה|מאפייה|לנדוור|רולדין|מקדונלד|בורגר|שווארמה/.test(t)) category = "בילויים";
-        else if (/שופרסל|רמי לוי|יוחננוף|ויקטורי|מגה|אושר עד|סופר|מכולת|יינות ביתן|טיב טעם|חצי חינם|קשת טעמים/.test(t)) category = "מזון";
+        else if (/זארה|קסטרו|פוקס|h&m|רנואר|נייקי|אדידס|גולף|קרייזי|בגדים|אופנה|נעליים|hoodies|terminal x|תמנון|דלתא|עדיקה|שילב|קיווי|אורגניק|zara|castro|fox/.test(t)) category = "ביגוד";
+        else if (/ארומה|גולדה|קפה|אספרסו|מסעדה|ביסטרו|המבורגר|פיצה|סושי|בר|גלידה|מאפייה|לנדוור|רולדין|מקדונלד|בורגר|שווארמה|קפה לנדוור/.test(t)) category = "בילויים";
+        else if (/שופרסל|רמי לוי|יוחננוף|ויקטורי|מגה|אושר עד|סופר|מכולת|יינות ביתן|טיב טעם|חצי חינם|קשת טעמים|am:pm|ampm/.test(t)) category = "מזון";
         else if (/חשמל|חברת החשמל|מים|ארנונה|גז|אינטרנט|סלקום|פרטנר|פלאפון|בזק|הוט|אמישראגס|פזגז/.test(t)) category = "חשבונות";
         else if (/רב קו|רכבת|אוטובוס|מונית|gettaxi|yango|חניה|כביש 6|פנגו|סלופארק/.test(t)) category = "תחבורה";
         else if (/קופת חולים|מכבי|כללית|מאוחדת|לאומית|סופר-פארם|בית מרקחת|אופטיקה|רופא|שיניים/.test(t)) category = "בריאות";
         else if (/שכירות|משכנתא|ועד בית|דירה|איקאה|הום סנטר|אייס/.test(t)) category = "דיור";
         else if (/קולנוע|סינמה|בריכה|חדר כושר|פנאי|נטפליקס|ספוטיפיי|הצגה|מוזיאון/.test(t)) category = "פנאי";
         return { type: "expense", category: category };
+      }
+
+      function normalizeCategoryName(rawCat, desc) {
+        const s = String(rawCat || "").trim();
+        if (CATEGORIES.some(function (c) { return c.id === s; })) {
+          if (s === "אחר") {
+            const det = detectTypeAndCategory(desc);
+            if (det.category !== "אחר") return det.category;
+          }
+          return s;
+        }
+        const low = s.toLowerCase();
+        if (/בגד|אופנ|הנעלה|cloth|fashion|apparel|ביגוד/.test(low)) return "ביגוד";
+        if (/מזון|סופר|מכולת|grocer|food/.test(low)) return "מזון";
+        if (/דלק|fuel|gas/.test(low)) return "דלק";
+        if (/תחבור|רכבת|אוטובוס|מונית|transit/.test(low)) return "תחבורה";
+        if (/בילוי|מסעד|קפה|dining|restaurant/.test(low)) return "בילויים";
+        if (/חשבונ|תקשורת|חשמל|bills|util/.test(low)) return "חשבונות";
+        if (/דיור|שכירות|housing|rent/.test(low)) return "דיור";
+        if (/בריאות|תרופות|health|pharm/.test(low)) return "בריאות";
+        if (/פנאי|תרבות|leisure|entertain/.test(low)) return "פנאי";
+        if (/הכנס|משכורת|income|salary/.test(low)) return "הכנסה";
+        return detectTypeAndCategory(desc).category;
       }
 
       function splitDelimited(line, delim) {
@@ -573,9 +603,9 @@
           if (idx === 0 && /תיאור|description|סכום|amount|קטגוריה|בית עסק/i.test(description)) return;
           const catHint = cols.find(function (c) { return CATEGORIES.some(function (cat) { return cat.id === c; }); });
           const detected = detectTypeAndCategory(description);
-          const category = catHint || detected.category;
+          const category = normalizeCategoryName(catHint || detected.category, description);
           const type = category === "הכנסה" ? "income" : detected.type;
-          items.push({ date: date, description: description, amount: amt, category: category, type: type });
+          items.push({ date: date, description: description, amount: amt, category: category, type: type, reason: "זיהוי טקסט/מילון" });
         });
         rebuildSummaryFromItems(items, summary);
         return { items: items, summary: summary };
@@ -599,7 +629,7 @@
           const amount = Math.abs(Number(it.amount || 0));
           if (!amount) return;
           const desc = String(it.description || "תנועה").trim();
-          const cat = CATEGORIES.some(function (c) { return c.id === it.category; }) ? it.category : detectTypeAndCategory(desc).category;
+          const cat = normalizeCategoryName(it.category, desc);
           const type = it.type === "income" || cat === "הכנסה" ? "income" : "expense";
           const hash = [date, amount.toFixed(2), desc].join("|");
           if (state.transactions.some(function (t) { return t.importHash === hash; })) { skipped++; return; }
@@ -648,7 +678,12 @@
         const base64 = await fileToBase64(file);
         const mime = file.type || (/\.pdf$/i.test(file.name) ? "application/pdf" : "image/jpeg");
         const allowedCats = CATEGORIES.map(function (c) { return c.id; }).join(", ");
-        const prompt = "חלץ את כל שורות ההוצאות וההכנסות מהמסמך הזה (דוח אשראי/בנק/קבלה). החזר JSON בלבד כמערך של אובייקטים: [{\"date\":\"YYYY-MM-DD\",\"description\":\"...\",\"amount\":123.45,\"type\":\"expense|income\",\"category\":\"...\"}]. הקטגוריות המותרות הן בלבד: " + allowedCats + ". אם זו חנות בגדים שייך לביגוד, סופר למזון, דלק לדלק.";
+        const prompt =
+          "אתה מנתח דוחות אשראי וקבלות בעברית. חלץ את כל שורות ההוצאות וההכנסות מהמסמך. " +
+          "החזר JSON בלבד כמערך של אובייקטים: " +
+          "[{\"date\":\"YYYY-MM-DD\",\"description\":\"שם בית עסק או פריט\",\"amount\":123.45,\"type\":\"expense|income\",\"category\":\"...\",\"reason\":\"הסבר קצר של 2-4 מילים\"}]. " +
+          "חובה לבחור category מתוך הרשימה המדויקת הזו בלבד: " + allowedCats + ". " +
+          "כללי סיווג: חנויות בגדים/אופנה/הנעלה -> ביגוד; סופר/מכולת -> מזון; תחנות דלק -> דלק; מסעדות/בתי קפה -> בילויים; חשמל/מים/ארנונה/אינטרנט/סלולר -> חשבונות; שכירות/משכנתא/ריהוט -> דיור; רכבת/אוטובוס/מונית/חניה -> תחבורה; קופת חולים/בית מרקחת -> בריאות; קולנוע/חדר כושר -> פנאי; משכורת/זיכוי -> הכנסה.";
         const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(key), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -664,10 +699,16 @@
         if (!Array.isArray(arr)) return [];
         const items = arr.map(function (x) {
           const desc = String(x.description || "").trim() || "תנועה מדוח";
-          const det = detectTypeAndCategory(desc);
-          const cat = CATEGORIES.some(function (c) { return c.id === x.category; }) ? x.category : det.category;
+          const cat = normalizeCategoryName(x.category, desc);
           const type = x.type === "income" || cat === "הכנסה" ? "income" : "expense";
-          return { date: normalizeDateToISO(x.date), description: desc, amount: Math.abs(Number(x.amount || 0)), category: cat, type: type };
+          return {
+            date: normalizeDateToISO(x.date),
+            description: desc,
+            amount: Math.abs(Number(x.amount || 0)),
+            category: cat,
+            type: type,
+            reason: String(x.reason || "סיווג AI").trim()
+          };
         }).filter(function (x) { return x.amount > 0; });
         const summary = {};
         rebuildSummaryFromItems(items, summary);
@@ -718,7 +759,7 @@
         if (isPdf || isImg) {
           try {
             const aiRes = await parseWithGemini(file);
-            if (aiRes && aiRes.items.length) return Object.assign(aiRes, { textPreview: "פוענח באמצעות Gemini AI" });
+            if (aiRes && aiRes.items.length) return Object.assign(aiRes, { textPreview: "פוענח וסווג באמצעות Gemini AI" });
           } catch (err) {
             console.warn("Gemini fallback:", err);
           }
@@ -950,18 +991,48 @@
           const items = reportPreview ? reportPreview.items : [];
           const entries = reportPreview ? Object.entries(reportPreview.summary).sort(function (a, b) { return b[1] - a[1]; }) : [];
           const total = entries.reduce(function (s, e) { return s + e[1]; }, 0);
+          const incTotal = items.filter(function (x) { return x.type === "income"; }).reduce(function (s, x) { return s + Number(x.amount || 0); }, 0);
+          const countsByCat = {};
+          items.forEach(function (it) { if (it.type !== "income") countsByCat[it.category] = (countsByCat[it.category] || 0) + 1; });
           root.innerHTML = banner +
             '<div class="card"><h2>העלאת דוח אשראי — תמונה, PDF או CSV</h2>' +
               '<div class="upload-box">' +
                 '<div style="font-weight:800;margin-bottom:8px;">בחר תמונה, PDF, CSV או TXT — המערכת תפענח, תסווג לקטגוריות ותכניס לנתונים</div>' +
                 '<input type="file" id="reportFileInput" accept=".csv,.tsv,.txt,text/csv,text/plain,image/*,.pdf,application/pdf" />' +
                 '<div class="upload-status">' + escapeHtml(uploadStatusMsg) + '</div>' +
-                '<div style="font-size:0.78rem;color:#475569;margin-top:6px;">סטטוס פענוח AI: ' + (getGeminiKey() ? 'Gemini AI פעיל ✓' : 'ללא מפתח Gemini (יעבוד על CSV/PDF טקסט/OCR בסיסי — הוסף מפתח ב-☰ לדיוק גבוה בתמונות ו-PDF)') + '</div>' +
+                '<div style="font-size:0.78rem;color:#475569;margin-top:6px;">סטטוס פענוח AI: ' + (getGeminiKey() ? 'Gemini AI פעיל ✓' : 'ללא מפתח Gemini (הוסף מפתח ב-☰ לדיוק גבוה בתמונות ו-PDF)') + '</div>' +
                 (reportPreview ? '<div class="row" style="justify-content:center;margin-top:8px;"><button class="btn btn-primary btn-sm" onclick="window.setTab(\'stats\')">עבור לסטטיסטיקות</button></div>' : '') +
               '</div>' +
               '<div style="margin-top:12px;"><label class="field">או הדבק שורות מתוך הדוח<textarea id="pasteReportText" class="field-input" rows="3" placeholder="01/01/2027 זארה ביגוד 280&#10;02/01/2027 שופרסל 410"></textarea></label><button class="btn btn-primary btn-sm" id="parsePastedBtn" style="margin-top:8px;">פלח והכנס לנתונים</button></div>' +
             '</div>' +
-            (reportPreview ? '<div class="grid-2"><div class="card"><h3>כמה הוצא על כל קטגוריה (סה״כ ' + formatILS(total) + ')</h3>' + (entries.length ? entries.map(function (e) { return '<div class="tx-item">' + catChip(e[0]) + '<strong>' + formatILS(e[1]) + '</strong></div>'; }).join("") : '<p style="color:var(--muted);">לא זוהו הוצאות.</p>') + '</div><div class="card"><h3>שורות שזוהו (' + items.length + ') — אפשר לתקן קטגוריה</h3><table class="breakdown-table"><thead><tr><th>תיאור</th><th>קטגוריה</th><th>סכום</th></tr></thead><tbody>' + items.map(function (it, idx) { return '<tr><td>' + escapeHtml(it.description) + '</td><td><select class="field-input row-cat-select" data-idx="' + idx + '">' + CATEGORIES.map(function (c) { return '<option value="' + c.id + '"' + (c.id === it.category ? ' selected' : '') + '>' + c.id + '</option>'; }).join("") + '</select></td><td>' + formatILS(it.amount) + '</td></tr>'; }).join("") + '</tbody></table></div></div>' : '');
+            (reportPreview ?
+              '<div class="grid-2">' +
+                '<div class="card">' +
+                  '<div class="section-header-flex"><h3 style="margin:0;">פילוח הוצאות לפי קטגוריה</h3><strong>סה״כ: ' + formatILS(total) + '</strong></div>' +
+                  (incTotal > 0 ? '<div class="summary-cat-card" style="background:#ecfdf5;border-color:#a7f3d0;">' + catChip("הכנסה") + ' <strong class="amount-income" style="float:left;">+' + formatILS(incTotal) + '</strong></div>' : '') +
+                  (entries.length ? entries.map(function (e) {
+                    const pct = total ? Math.round((e[1] / total) * 100) : 0;
+                    const meta = catMeta(e[0]);
+                    return '<div class="summary-cat-card">' +
+                      '<div class="bar-meta"><div>' + catChip(e[0]) + ' <span style="color:var(--muted);font-size:0.78rem;">(' + (countsByCat[e[0]] || 0) + ' פריטים · ' + pct + '%)</span></div><strong>' + formatILS(e[1]) + '</strong></div>' +
+                      '<div class="bar-track"><div class="bar-fill" style="width:' + pct + '%;background:' + meta.color + ';"></div></div>' +
+                    '</div>';
+                  }).join("") : '<p style="color:var(--muted);">לא זוהו הוצאות.</p>') +
+                '</div>' +
+                '<div class="card">' +
+                  '<h3>פירוט שורות שזוהו (' + items.length + ') — תיקון קטגוריה מעדכן מיד</h3>' +
+                  '<div style="overflow-x:auto;"><table class="breakdown-table"><thead><tr><th>תאריך</th><th>תיאור</th><th>קטגוריה</th><th>סכום</th></tr></thead><tbody>' +
+                  items.map(function (it, idx) {
+                    return '<tr>' +
+                      '<td style="white-space:nowrap;color:var(--muted);font-size:0.8rem;">' + escapeHtml(it.date) + '</td>' +
+                      '<td><strong>' + escapeHtml(it.description) + '</strong>' + (it.reason ? '<div style="font-size:0.74rem;color:var(--muted);">' + escapeHtml(it.reason) + '</div>' : '') + '</td>' +
+                      '<td><select class="field-input row-cat-select" data-idx="' + idx + '" style="min-width:112px;">' + CATEGORIES.map(function (c) { return '<option value="' + c.id + '"' + (c.id === it.category ? ' selected' : '') + '>' + c.icon + ' ' + c.id + '</option>'; }).join("") + '</select></td>' +
+                      '<td class="' + (it.type === "income" ? "amount-income" : "amount-expense") + '" style="white-space:nowrap;">' + (it.type === "income" ? "+" : "-") + formatILS(it.amount) + '</td>' +
+                    '</tr>';
+                  }).join("") +
+                  '</tbody></table></div>' +
+                '</div>' +
+              '</div>' : '');
         } else if (activeTab === "stats") {
           const mFilter = statsMode === "personal" ? (state.activeMemberId || "__none__") : null;
           const ymList = monthKeyListForRange();
@@ -994,7 +1065,7 @@
         const fi = document.getElementById("reportFileInput");
         if (fi) fi.onchange = async function (e) {
           const file = e.target.files && e.target.files[0]; if (!file) return;
-          uploadStatusMsg = "מפענח " + file.name + "..."; render();
+          uploadStatusMsg = "מפענח ומחלק לקטגוריות את " + file.name + "..."; render();
           let parsed = { items: [], summary: {}, textPreview: "", source: "" };
           try {
             parsed = await parseUploadedFileSmart(file);
@@ -1032,11 +1103,12 @@
           s.onchange = function () {
             const idx = Number(s.dataset.idx);
             const it = reportPreview.items[idx];
+            const oldHash = [normalizeDateToISO(it.date), Number(it.amount).toFixed(2), (it.description || "").trim()].join("|");
             it.category = s.value;
             it.type = s.value === "הכנסה" ? "income" : "expense";
+            it.reason = "עודכן ידנית";
             rebuildSummaryFromItems(reportPreview.items, reportPreview.summary);
-            const hash = [normalizeDateToISO(it.date), Number(it.amount).toFixed(2), (it.description || "").trim()].join("|");
-            const existing = state.transactions.find(function (t) { return t.importHash === hash; });
+            const existing = state.transactions.find(function (t) { return t.importHash === oldHash; });
             if (existing) { existing.category = it.category; existing.type = it.type; saveState(true); }
             render();
           };
