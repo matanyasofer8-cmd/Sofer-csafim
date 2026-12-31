@@ -141,7 +141,7 @@
     .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
     .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; }
     label.field { display: flex; flex-direction: column; gap: 5px; font-size: 0.85rem; font-weight: 600; color: #334155; }
-    input[type="text"], input[type="number"], input[type="date"], input[type="month"], select.field-input, textarea.field-input {
+    input[type="text"], input[type="password"], input[type="number"], input[type="date"], input[type="month"], select.field-input, textarea.field-input {
       width: 100%;
       padding: 10px 12px;
       border: 1px solid var(--border);
@@ -229,8 +229,8 @@
     .file-card { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: #fff; display: flex; flex-direction: column; }
     .file-thumb { height: 150px; background: #f1f5f9; display: grid; place-items: center; overflow: hidden; }
     .file-thumb img { width: 100%; height: 100%; object-fit: cover; }
-    .upload-box { border: 2px dashed #cbd5e1; border-radius: 14px; padding: 18px; background: #f8fafc; text-align: center; }
-    .upload-status { margin-top: 10px; font-size: 0.88rem; font-weight: 700; color: var(--indigo-2); min-height: 22px; }
+    .upload-box { border: 2px dashed #4f46e5; border-radius: 14px; padding: 20px; background: #eef2ff; text-align: center; }
+    .upload-status { margin-top: 10px; font-size: 0.92rem; font-weight: 800; color: #1e1b4b; min-height: 22px; }
     .breakdown-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
     .breakdown-table th, .breakdown-table td { border-bottom: 1px solid var(--border); padding: 9px 8px; text-align: right; }
     .breakdown-table th { color: var(--muted); font-weight: 700; background: #f8fafc; }
@@ -307,6 +307,13 @@
           <button class="btn btn-primary btn-sm" id="saveHouseBtn">שמור</button>
         </div>
       </label>
+      <label class="field">
+        מפתח Gemini AI לפענוח PDF ותמונות (נשמר במכשיר בלבד)
+        <div class="row">
+          <input type="password" id="drawerGeminiKeyInput" class="field-input" style="flex:1" placeholder="AIza..." />
+          <button class="btn btn-primary btn-sm" id="saveGeminiKeyBtn">שמור</button>
+        </div>
+      </label>
       <div class="card" style="margin:0; padding:14px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
           <div>
@@ -333,6 +340,7 @@
       const API_KEY = "AIzaSyCW8F0jpg240l_fsyAkx07DgZ0OL8sCtwg";
       const STORAGE_KEY = "sofer_csafim_state_v4";
       const HOUSE_KEY = "sofer_csafim_house_v4";
+      const GEMINI_KEY_STORAGE = "sofer_csafim_gemini_key_v1";
       const DEFAULT_APP_NAME = "שותפים לכסף";
       const CATEGORIES = [
         { id: "מזון", color: "#059669", bg: "#ecfdf5", icon: "🛒" },
@@ -355,13 +363,15 @@
       let statsMonth = new Date().getMonth();
       let statsRange = "1m";
       let statsMode = "shared";
-      let autoImportEnabled = true;
       let reportPreview = null;
       let uploadStatusMsg = "";
       let lastConfirmedCloudTs = 0;
       let isPushing = false, isPulling = false, pendingPush = false;
       let trendBuckets = [];
 
+      function getGeminiKey() {
+        return (window.GEMINI_API_KEY || localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim();
+      }
       function todayISO() {
         const d = new Date();
         return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
@@ -487,7 +497,7 @@
       function showToast(msg) {
         const el = document.getElementById("toast");
         el.textContent = msg; el.classList.add("show");
-        clearTimeout(window.__t); window.__t = setTimeout(function () { el.classList.remove("show"); }, 2800);
+        clearTimeout(window.__t); window.__t = setTimeout(function () { el.classList.remove("show"); }, 3200);
       }
       function escapeHtml(s) { return String(s || "").replace(/[&<>"']/g, function (c) { return { "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]; }); }
       function catMeta(id) { return CATEGORIES.find(function (c) { return c.id === id; }) || CATEGORIES[CATEGORIES.length - 1]; }
@@ -502,15 +512,15 @@
           return { type: "income", category: "הכנסה" };
         }
         let category = "אחר";
-        if (/פז|סונול|דור אלון|דלק|ten|yellow|מנטה|תחנת דלק|בנזין|סולר/.test(t)) category = "דלק";
-        else if (/זארה|קסטרו|פוקס|h&m|רנואר|נייקי|אדידס|גולף|קרייזי|בגדים|אופנה|נעליים|hoodies|terminal x/.test(t)) category = "ביגוד";
-        else if (/ארומה|גולדה|קפה|אספרסו|מסעדה|ביסטרו|המבורגר|פיצה|סושי|בר|גלידה|מאפייה|לנדוור|רולדין/.test(t)) category = "בילויים";
-        else if (/שופרסל|רמי לוי|יוחננוף|ויקטורי|מגה|אושר עד|סופר|מכולת|יינות ביתן/.test(t)) category = "מזון";
-        else if (/חשמל|חברת החשמל|מים|ארנונה|גז|אינטרנט|סלקום|פרטנר|פלאפון|בזק|הוט/.test(t)) category = "חשבונות";
-        else if (/רב קו|רכבת|אוטובוס|מונית|gettaxi|yango|חניה|כביש 6|פנגו/.test(t)) category = "תחבורה";
-        else if (/קופת חולים|מכבי|כללית|מאוחדת|לאומית|סופר-פארם|בית מרקחת/.test(t)) category = "בריאות";
-        else if (/שכירות|משכנתא|ועד בית|דירה/.test(t)) category = "דיור";
-        else if (/קולנוע|סינמה|בריכה|חדר כושר|פנאי|נטפליקס|ספוטיפיי/.test(t)) category = "פנאי";
+        if (/פז|סונול|דור אלון|דלק|ten|yellow|מנטה|תחנת דלק|בנזין|סולר|אלונית/.test(t)) category = "דלק";
+        else if (/זארה|קסטרו|פוקס|h&m|רנואר|נייקי|אדידס|גולף|קרייזי|בגדים|אופנה|נעליים|hoodies|terminal x|תמנון|דלתא|עדיקה|שילב|קיווי|אורגניק/.test(t)) category = "ביגוד";
+        else if (/ארומה|גולדה|קפה|אספרסו|מסעדה|ביסטרו|המבורגר|פיצה|סושי|בר|גלידה|מאפייה|לנדוור|רולדין|מקדונלד|בורגר|שווארמה/.test(t)) category = "בילויים";
+        else if (/שופרסל|רמי לוי|יוחננוף|ויקטורי|מגה|אושר עד|סופר|מכולת|יינות ביתן|טיב טעם|חצי חינם|קשת טעמים/.test(t)) category = "מזון";
+        else if (/חשמל|חברת החשמל|מים|ארנונה|גז|אינטרנט|סלקום|פרטנר|פלאפון|בזק|הוט|אמישראגס|פזגז/.test(t)) category = "חשבונות";
+        else if (/רב קו|רכבת|אוטובוס|מונית|gettaxi|yango|חניה|כביש 6|פנגו|סלופארק/.test(t)) category = "תחבורה";
+        else if (/קופת חולים|מכבי|כללית|מאוחדת|לאומית|סופר-פארם|בית מרקחת|אופטיקה|רופא|שיניים/.test(t)) category = "בריאות";
+        else if (/שכירות|משכנתא|ועד בית|דירה|איקאה|הום סנטר|אייס/.test(t)) category = "דיור";
+        else if (/קולנוע|סינמה|בריכה|חדר כושר|פנאי|נטפליקס|ספוטיפיי|הצגה|מוזיאון/.test(t)) category = "פנאי";
         return { type: "expense", category: category };
       }
 
@@ -526,22 +536,30 @@
         return out;
       }
 
+      function parseAmountToken(token) {
+        const s = String(token || "").replace(/[₪\s]/g, "");
+        if (!s) return NaN;
+        const neg = /^\(.*\)$/.test(s) || /^-/.test(s);
+        const clean = s.replace(/[(),+-]/g, "");
+        if (!/^\d{1,3}(,\d{3})*(\.\d+)?$|^\d+(\.\d+)?$/.test(clean)) return NaN;
+        const val = parseFloat(clean.replace(/,/g, ""));
+        if (isNaN(val) || val <= 0 || val >= 10000000) return NaN;
+        return neg ? -val : val;
+      }
+
       function parseReportText(rawText) {
         const cleaned = String(rawText || "").replace(/^\uFEFF/, "");
         const lines = cleaned.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
         const items = [];
         const summary = {};
         lines.forEach(function (line, idx) {
-          if (/^(סה״כ|סה"כ|total|סיכום|יתרה)/i.test(line)) return;
-          const delim = line.indexOf("\t") !== -1 ? "\t" : (line.indexOf(";") !== -1 && line.indexOf(",") === -1 ? ";" : ",");
+          if (/^(סה״כ|סה"כ|total|סיכום|יתרה|סך הכל)/i.test(line)) return;
+          const delim = line.indexOf("\t") !== -1 ? "\t" : (line.indexOf(";") !== -1 ? ";" : ",");
           const cols = splitDelimited(line, delim);
           let amt = NaN, amtIdx = -1;
           for (let i = cols.length - 1; i >= 0; i--) {
-            const rawNum = cols[i].replace(/[₪,\s]/g, "");
-            if (/^-?\d+(\.\d+)?$/.test(rawNum)) {
-              const val = Math.abs(parseFloat(rawNum));
-              if (val > 0 && val < 10000000) { amt = val; amtIdx = i; break; }
-            }
+            const parsedAmt = parseAmountToken(cols[i]);
+            if (!isNaN(parsedAmt)) { amt = Math.abs(parsedAmt); amtIdx = i; break; }
           }
           if (isNaN(amt)) {
             const m = line.match(/(?:₪\s*)?(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)/);
@@ -552,7 +570,7 @@
           const date = normalizeDateToISO(dateMatch ? dateMatch[1] : todayISO());
           const descParts = cols.length > 1 ? cols.filter(function (_, i) { return i !== amtIdx; }) : [line];
           const description = descParts.join(" ").replace(dateMatch ? dateMatch[0] : "", "").trim() || ("שורה " + (idx + 1));
-          if (idx === 0 && /תיאור|description|סכום|amount|קטגוריה/i.test(description)) return;
+          if (idx === 0 && /תיאור|description|סכום|amount|קטגוריה|בית עסק/i.test(description)) return;
           const catHint = cols.find(function (c) { return CATEGORIES.some(function (cat) { return cat.id === c; }); });
           const detected = detectTypeAndCategory(description);
           const category = catHint || detected.category;
@@ -566,29 +584,149 @@
       function rebuildSummaryFromItems(items, target) {
         const sum = target || {};
         Object.keys(sum).forEach(function (k) { delete sum[k]; });
-        items.forEach(function (it) { sum[it.category] = (sum[it.category] || 0) + Number(it.amount || 0); });
+        items.forEach(function (it) {
+          if ((it.type || (it.category === "הכנסה" ? "income" : "expense")) === "expense") {
+            sum[it.category] = (sum[it.category] || 0) + Number(it.amount || 0);
+          }
+        });
         return sum;
       }
 
       function commitItemsToTransactions(items) {
-        let added = 0, skipped = 0;
+        let added = 0, skipped = 0, lastDate = "";
         items.forEach(function (it) {
-          const hash = [it.date, Number(it.amount).toFixed(2), (it.description || "").trim()].join("|");
+          const date = normalizeDateToISO(it.date || todayISO());
+          const amount = Math.abs(Number(it.amount || 0));
+          if (!amount) return;
+          const desc = String(it.description || "תנועה").trim();
+          const cat = CATEGORIES.some(function (c) { return c.id === it.category; }) ? it.category : detectTypeAndCategory(desc).category;
+          const type = it.type === "income" || cat === "הכנסה" ? "income" : "expense";
+          const hash = [date, amount.toFixed(2), desc].join("|");
           if (state.transactions.some(function (t) { return t.importHash === hash; })) { skipped++; return; }
           state.transactions.push({
             id: "imp_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-            type: it.type || (it.category === "הכנסה" ? "income" : "expense"),
-            amount: Number(it.amount || 0),
-            category: it.category || "אחר",
-            date: it.date || todayISO(),
+            type: type,
+            amount: amount,
+            category: cat,
+            date: date,
             memberId: state.activeMemberId,
-            description: it.description,
+            description: desc,
             fromUpload: true,
             importHash: hash
           });
+          lastDate = date;
           added++;
         });
+        if (lastDate && /^\d{4}-\d{2}-\d{2}$/.test(lastDate)) {
+          const p = lastDate.split("-").map(Number);
+          statsYear = p[0]; statsMonth = p[1] - 1;
+        }
         return { added: added, skipped: skipped };
+      }
+
+      function loadScriptOnce(src) {
+        return new Promise(function (resolve, reject) {
+          if (document.querySelector('script[src="' + src + '"]')) return resolve();
+          const s = document.createElement("script");
+          s.src = src; s.async = true;
+          s.onload = resolve; s.onerror = reject;
+          document.head.appendChild(s);
+        });
+      }
+
+      async function fileToBase64(file) {
+        const buf = await file.arrayBuffer();
+        let binary = "";
+        const bytes = new Uint8Array(buf);
+        for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+        return btoa(binary);
+      }
+
+      async function parseWithGemini(file) {
+        const key = getGeminiKey();
+        if (!key) return null;
+        const base64 = await fileToBase64(file);
+        const mime = file.type || (/\.pdf$/i.test(file.name) ? "application/pdf" : "image/jpeg");
+        const allowedCats = CATEGORIES.map(function (c) { return c.id; }).join(", ");
+        const prompt = "חלץ את כל שורות ההוצאות וההכנסות מהמסמך הזה (דוח אשראי/בנק/קבלה). החזר JSON בלבד כמערך של אובייקטים: [{\"date\":\"YYYY-MM-DD\",\"description\":\"...\",\"amount\":123.45,\"type\":\"expense|income\",\"category\":\"...\"}]. הקטגוריות המותרות הן בלבד: " + allowedCats + ". אם זו חנות בגדים שייך לביגוד, סופר למזון, דלק לדלק.";
+        const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(key), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: base64 } }] }],
+            generationConfig: { responseMimeType: "application/json" }
+          })
+        });
+        if (!res.ok) throw new Error("Gemini API " + res.status);
+        const data = await res.json();
+        const rawText = (((data.candidates || [])[0] || {}).content || {}).parts?.[0]?.text || "[]";
+        const arr = JSON.parse(rawText.replace(/```json|```/g, "").trim());
+        if (!Array.isArray(arr)) return [];
+        const items = arr.map(function (x) {
+          const desc = String(x.description || "").trim() || "תנועה מדוח";
+          const det = detectTypeAndCategory(desc);
+          const cat = CATEGORIES.some(function (c) { return c.id === x.category; }) ? x.category : det.category;
+          const type = x.type === "income" || cat === "הכנסה" ? "income" : "expense";
+          return { date: normalizeDateToISO(x.date), description: desc, amount: Math.abs(Number(x.amount || 0)), category: cat, type: type };
+        }).filter(function (x) { return x.amount > 0; });
+        const summary = {};
+        rebuildSummaryFromItems(items, summary);
+        return { items: items, summary: summary, source: "Gemini AI" };
+      }
+
+      async function extractPdfTextFallback(file) {
+        await loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js");
+        const pdfjsLib = window.pdfjsLib;
+        if (!pdfjsLib) return "";
+        pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+        const buf = await file.arrayBuffer();
+        const doc = await pdfjsLib.getDocument({ data: buf }).promise;
+        let out = "";
+        for (let i = 1; i <= Math.min(doc.numPages, 15); i++) {
+          const page = await doc.getPage(i);
+          const tc = await page.getTextContent();
+          out += tc.items.map(function (it) { return it.str; }).join(" ") + "\n";
+        }
+        return out;
+      }
+
+      async function extractImageOcrFallback(file) {
+        await loadScriptOnce("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js");
+        if (!window.Tesseract) return "";
+        const r = await window.Tesseract.recognize(file, "heb+eng");
+        return (r && r.data && r.data.text) || "";
+      }
+
+      async function readTextFileSmart(file) {
+        const buf = await file.arrayBuffer();
+        const utf8 = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+        if ((utf8.match(/\uFFFD/g) || []).length > 2) {
+          try { return new TextDecoder("windows-1255").decode(buf); } catch {}
+        }
+        return utf8;
+      }
+
+      async function parseUploadedFileSmart(file) {
+        const isText = /\.(csv|tsv|txt)$/i.test(file.name) || /csv|text/i.test(file.type);
+        const isPdf = /\.pdf$/i.test(file.name) || file.type === "application/pdf";
+        const isImg = /^image\//i.test(file.type) || /\.(png|jpe?g|webp|heic)$/i.test(file.name);
+        if (isText) {
+          const text = await readTextFileSmart(file);
+          const p = parseReportText(text);
+          return Object.assign(p, { textPreview: text.slice(0, 600), source: "CSV/טקסט" });
+        }
+        if (isPdf || isImg) {
+          try {
+            const aiRes = await parseWithGemini(file);
+            if (aiRes && aiRes.items.length) return Object.assign(aiRes, { textPreview: "פוענח באמצעות Gemini AI" });
+          } catch (err) {
+            console.warn("Gemini fallback:", err);
+          }
+          const fallbackText = isPdf ? await extractPdfTextFallback(file) : await extractImageOcrFallback(file);
+          const p = parseReportText(fallbackText);
+          return Object.assign(p, { textPreview: fallbackText.slice(0, 600), source: isPdf ? "PDF.js" : "OCR מקומי" });
+        }
+        return { items: [], summary: {}, textPreview: "", source: "לא נתמך" };
       }
 
       function processRecurringAuto(forceNow) {
@@ -670,6 +808,7 @@
         document.getElementById("drawerAppNameInput").value = appName;
         document.getElementById("drawerPurposeSelect").value = state.purpose;
         document.getElementById("drawerHouseInput").value = state.houseCode;
+        document.getElementById("drawerGeminiKeyInput").value = getGeminiKey();
         document.getElementById("drawerFilesCount").textContent = state.files.length + " קבצים בארכיון";
         const sel = document.getElementById("activeUserSelect");
         if (!state.members.length) { sel.innerHTML = '<option value="">אין משתתפים</option>'; state.activeMemberId = ""; }
@@ -812,15 +951,17 @@
           const entries = reportPreview ? Object.entries(reportPreview.summary).sort(function (a, b) { return b[1] - a[1]; }) : [];
           const total = entries.reduce(function (s, e) { return s + e[1]; }, 0);
           root.innerHTML = banner +
-            '<div class="card"><h2>העלאת דוח אשראי והכנסה אוטומטית לנתונים</h2>' +
+            '<div class="card"><h2>העלאת דוח אשראי — תמונה, PDF או CSV</h2>' +
               '<div class="upload-box">' +
-                '<input type="file" id="reportFileInput" accept=".csv,.tsv,.txt,text/csv,text/plain,image/*,.pdf" />' +
-                '<div class="row" style="justify-content:center;margin-top:10px;"><label style="font-size:0.86rem;font-weight:700;cursor:pointer;"><input type="checkbox" id="autoImportChk"' + (autoImportEnabled ? ' checked' : '') + ' /> הכנס את כל השורות אוטומטית לתנועות (הכנסות והוצאות) מיד אחרי ההעלאה</label></div>' +
+                '<div style="font-weight:800;margin-bottom:8px;">בחר תמונה, PDF, CSV או TXT — המערכת תפענח, תסווג לקטגוריות ותכניס לנתונים</div>' +
+                '<input type="file" id="reportFileInput" accept=".csv,.tsv,.txt,text/csv,text/plain,image/*,.pdf,application/pdf" />' +
                 '<div class="upload-status">' + escapeHtml(uploadStatusMsg) + '</div>' +
+                '<div style="font-size:0.78rem;color:#475569;margin-top:6px;">סטטוס פענוח AI: ' + (getGeminiKey() ? 'Gemini AI פעיל ✓' : 'ללא מפתח Gemini (יעבוד על CSV/PDF טקסט/OCR בסיסי — הוסף מפתח ב-☰ לדיוק גבוה בתמונות ו-PDF)') + '</div>' +
+                (reportPreview ? '<div class="row" style="justify-content:center;margin-top:8px;"><button class="btn btn-primary btn-sm" onclick="window.setTab(\'stats\')">עבור לסטטיסטיקות</button></div>' : '') +
               '</div>' +
-              '<div style="margin-top:12px;"><label class="field">או הדבק שורות מתוך דוח אשראי / בנק<textarea id="pasteReportText" class="field-input" rows="3" placeholder="01/01/2027 שופרסל 340.50&#10;02/01/2027 משכורת 12000"></textarea></label><button class="btn btn-primary btn-sm" id="parsePastedBtn" style="margin-top:8px;">פלח והכנס לנתונים</button></div>' +
+              '<div style="margin-top:12px;"><label class="field">או הדבק שורות מתוך הדוח<textarea id="pasteReportText" class="field-input" rows="3" placeholder="01/01/2027 זארה ביגוד 280&#10;02/01/2027 שופרסל 410"></textarea></label><button class="btn btn-primary btn-sm" id="parsePastedBtn" style="margin-top:8px;">פלח והכנס לנתונים</button></div>' +
             '</div>' +
-            (reportPreview ? '<div class="grid-2"><div class="card"><h3>סיכום קטגוריות (' + formatILS(total) + ')</h3>' + entries.map(function (e) { return '<div class="tx-item">' + catChip(e[0]) + '<strong>' + formatILS(e[1]) + '</strong></div>'; }).join("") + (!autoImportEnabled && entries.length ? '<button class="btn btn-success" id="importAllItemsBtn" style="margin-top:12px;">ייבא הכל לנתונים</button>' : '') + '</div><div class="card"><h3>פירוט שורות (' + items.length + ')</h3><table class="breakdown-table"><thead><tr><th>תיאור</th><th>קטגוריה</th><th>סכום</th></tr></thead><tbody>' + items.map(function (it, idx) { return '<tr><td>' + escapeHtml(it.description) + '</td><td><select class="field-input row-cat-select" data-idx="' + idx + '">' + CATEGORIES.map(function (c) { return '<option value="' + c.id + '"' + (c.id === it.category ? ' selected' : '') + '>' + c.id + '</option>'; }).join("") + '</select></td><td>' + formatILS(it.amount) + '</td></tr>'; }).join("") + '</tbody></table></div></div>' : '');
+            (reportPreview ? '<div class="grid-2"><div class="card"><h3>כמה הוצא על כל קטגוריה (סה״כ ' + formatILS(total) + ')</h3>' + (entries.length ? entries.map(function (e) { return '<div class="tx-item">' + catChip(e[0]) + '<strong>' + formatILS(e[1]) + '</strong></div>'; }).join("") : '<p style="color:var(--muted);">לא זוהו הוצאות.</p>') + '</div><div class="card"><h3>שורות שזוהו (' + items.length + ') — אפשר לתקן קטגוריה</h3><table class="breakdown-table"><thead><tr><th>תיאור</th><th>קטגוריה</th><th>סכום</th></tr></thead><tbody>' + items.map(function (it, idx) { return '<tr><td>' + escapeHtml(it.description) + '</td><td><select class="field-input row-cat-select" data-idx="' + idx + '">' + CATEGORIES.map(function (c) { return '<option value="' + c.id + '"' + (c.id === it.category ? ' selected' : '') + '>' + c.id + '</option>'; }).join("") + '</select></td><td>' + formatILS(it.amount) + '</td></tr>'; }).join("") + '</tbody></table></div></div>' : '');
         } else if (activeTab === "stats") {
           const mFilter = statsMode === "personal" ? (state.activeMemberId || "__none__") : null;
           const ymList = monthKeyListForRange();
@@ -849,29 +990,28 @@
         if (ms) ms.onclick = function () { statsMode = "shared"; render(); };
         if (mp) mp.onclick = function () { statsMode = "personal"; render(); };
         document.querySelectorAll("[data-range]").forEach(function (b) { b.onclick = function () { statsRange = b.dataset.range; render(); }; });
-        const chk = document.getElementById("autoImportChk");
-        if (chk) chk.onchange = function () { autoImportEnabled = chk.checked; render(); };
 
         const fi = document.getElementById("reportFileInput");
         if (fi) fi.onchange = async function (e) {
           const file = e.target.files && e.target.files[0]; if (!file) return;
-          uploadStatusMsg = "מעבד " + file.name + "..."; render();
-          let parsed = { items: [], summary: {} };
-          if (/\.(csv|tsv|txt)$/i.test(file.name) || /csv|text/i.test(file.type)) {
-            const text = await new Promise(function (res) { const r = new FileReader(); r.onload = function () { res(String(r.result || "")); }; r.onerror = function () { res(""); }; r.readAsText(file, "UTF-8"); });
-            parsed = parseReportText(text);
+          uploadStatusMsg = "מפענח " + file.name + "..."; render();
+          let parsed = { items: [], summary: {}, textPreview: "", source: "" };
+          try {
+            parsed = await parseUploadedFileSmart(file);
+          } catch (err) {
+            uploadStatusMsg = "שגיאה בפענוח " + file.name + ": " + (err && err.message ? err.message : "נסה שוב");
           }
           const dataUrl = (file.type && file.type.startsWith("image/") && file.size < 1500000)
             ? await new Promise(function (res) { const r = new FileReader(); r.onload = function () { res(String(r.result || "")); }; r.onerror = function () { res(""); }; r.readAsDataURL(file); })
             : "";
-          state.files.unshift({ id: "f_" + Date.now(), name: file.name, type: file.type, size: file.size || 0, uploadedAt: new Date().toLocaleString("he-IL"), dataUrl: dataUrl });
-          reportPreview = { fileName: file.name, items: parsed.items, summary: parsed.summary };
-          if (parsed.items.length && autoImportEnabled) {
+          state.files.unshift({ id: "f_" + Date.now(), name: file.name, type: file.type, size: file.size || 0, uploadedAt: new Date().toLocaleString("he-IL"), dataUrl: dataUrl, textPreview: parsed.textPreview || "" });
+          reportPreview = { fileName: file.name, items: parsed.items || [], summary: parsed.summary || {} };
+          if (parsed.items && parsed.items.length) {
             const res = commitItemsToTransactions(parsed.items);
-            uploadStatusMsg = "הוכנסו " + res.added + " תנועות לנתונים (" + res.skipped + " כפילויות דולגו).";
+            uploadStatusMsg = "פוענח (" + (parsed.source || "אוטומטי") + ") והוכנסו " + res.added + " תנועות לנתונים ולסטטיסטיקות" + (res.skipped ? " (" + res.skipped + " כפילויות דולגו)" : "") + ".";
             showToast("הוכנסו " + res.added + " תנועות");
-          } else {
-            uploadStatusMsg = parsed.items.length ? "פולחו " + parsed.items.length + " שורות (ממתין לייבוא)." : "נשמר בארכיון.";
+          } else if (!uploadStatusMsg.startsWith("שגיאה")) {
+            uploadStatusMsg = "הקובץ נשמר בארכיון, אך לא זוהו תנועות. אם זו תמונה/PDF ללא מפתח Gemini, הוסף מפתח ב-☰ או הדבק טקסט.";
           }
           saveState(true); render(); try { e.target.value = ""; } catch {}
         };
@@ -879,12 +1019,12 @@
         if (pb) pb.onclick = function () {
           const parsed = parseReportText(document.getElementById("pasteReportText").value || "");
           reportPreview = { fileName: "הדבקת דוח", items: parsed.items, summary: parsed.summary };
-          if (parsed.items.length && autoImportEnabled) {
+          if (parsed.items.length) {
             const res = commitItemsToTransactions(parsed.items);
-            uploadStatusMsg = "הוכנסו " + res.added + " תנועות לנתונים (" + res.skipped + " כפילויות דולגו).";
+            uploadStatusMsg = "פולחו והוכנסו " + res.added + " תנועות לנתונים ולסטטיסטיקות" + (res.skipped ? " (" + res.skipped + " כפילויות דולגו)" : "") + ".";
             saveState(true); showToast("הוכנסו " + res.added + " תנועות");
           } else {
-            uploadStatusMsg = parsed.items.length ? "פולחו " + parsed.items.length + " שורות." : "לא זוהו שורות עם סכום.";
+            uploadStatusMsg = "לא זוהו שורות עם סכום.";
           }
           render();
         };
@@ -895,17 +1035,12 @@
             it.category = s.value;
             it.type = s.value === "הכנסה" ? "income" : "expense";
             rebuildSummaryFromItems(reportPreview.items, reportPreview.summary);
-            const hash = [it.date, Number(it.amount).toFixed(2), (it.description || "").trim()].join("|");
+            const hash = [normalizeDateToISO(it.date), Number(it.amount).toFixed(2), (it.description || "").trim()].join("|");
             const existing = state.transactions.find(function (t) { return t.importHash === hash; });
             if (existing) { existing.category = it.category; existing.type = it.type; saveState(true); }
             render();
           };
         });
-        const ib = document.getElementById("importAllItemsBtn");
-        if (ib && reportPreview) ib.onclick = function () {
-          const res = commitItemsToTransactions(reportPreview.items);
-          reportPreview = null; uploadStatusMsg = ""; saveState(true); window.setTab("stats"); showToast("הוכנסו " + res.added + " תנועות");
-        };
       }
 
       const drawer = document.getElementById("settingsDrawer"), backdrop = document.getElementById("drawerBackdrop");
@@ -917,6 +1052,12 @@
       document.getElementById("saveAppNameBtn").onclick = function () { state.appName = document.getElementById("drawerAppNameInput").value.trim() || DEFAULT_APP_NAME; saveState(true); showToast("שם האפליקציה עודכן"); };
       document.getElementById("drawerPurposeSelect").onchange = function (e) { state.purpose = e.target.value; saveState(true); render(); };
       document.getElementById("saveHouseBtn").onclick = function () { state.houseCode = document.getElementById("drawerHouseInput").value.trim() || "HOME-SOFER"; lastConfirmedCloudTs = 0; saveState(true); pullCloud(); showToast("קוד הבית נשמר"); };
+      document.getElementById("saveGeminiKeyBtn").onclick = function () {
+        const k = document.getElementById("drawerGeminiKeyInput").value.trim();
+        if (k) localStorage.setItem(GEMINI_KEY_STORAGE, k);
+        else localStorage.removeItem(GEMINI_KEY_STORAGE);
+        render(); showToast("מפתח Gemini נשמר במכשיר");
+      };
       document.getElementById("openFilesPageBtn").onclick = function () { toggleDrawer(false); window.setTab("files"); };
       document.getElementById("resetAllBtn").onclick = function () { window.openResetConfirmModal(); };
       document.getElementById("activeUserSelect").onchange = function (e) { state.activeMemberId = e.target.value; saveLocal(); render(); };
