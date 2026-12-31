@@ -362,6 +362,7 @@
         { id: "הכנסה", color: "#059669", bg: "#d1fae5", icon: "💰" },
         { id: "אחר", color: "#475569", bg: "#f1f5f9", icon: "📦" }
       ];
+      const CATEGORY_IDS = CATEGORIES.map(function (c) { return c.id; });
       const MONTHS_HE = ["ינואר","פברואר","מרץ","אפריל","מאי","יוני","יולי","אוגוסט","ספטמבר","אוקטובר","נובמבר","דצמבר"];
       const PURPOSE_LABELS = { couple: "זוג", family: "משפחה", friends: "חברים / שותפים" };
 
@@ -533,7 +534,7 @@
 
       function normalizeCategoryName(rawCat, desc) {
         const s = String(rawCat || "").trim();
-        if (CATEGORIES.some(function (c) { return c.id === s; })) {
+        if (CATEGORY_IDS.includes(s)) {
           if (s === "אחר") {
             const det = detectTypeAndCategory(desc);
             if (det.category !== "אחר") return det.category;
@@ -601,7 +602,7 @@
           const descParts = cols.length > 1 ? cols.filter(function (_, i) { return i !== amtIdx; }) : [line];
           const description = descParts.join(" ").replace(dateMatch ? dateMatch[0] : "", "").trim() || ("שורה " + (idx + 1));
           if (idx === 0 && /תיאור|description|סכום|amount|קטגוריה|בית עסק/i.test(description)) return;
-          const catHint = cols.find(function (c) { return CATEGORIES.some(function (cat) { return cat.id === c; }); });
+          const catHint = cols.find(function (c) { return CATEGORY_IDS.includes(c); });
           const detected = detectTypeAndCategory(description);
           const category = normalizeCategoryName(catHint || detected.category, description);
           const type = category === "הכנסה" ? "income" : detected.type;
@@ -677,19 +678,33 @@
         if (!key) return null;
         const base64 = await fileToBase64(file);
         const mime = file.type || (/\.pdf$/i.test(file.name) ? "application/pdf" : "image/jpeg");
-        const allowedCats = CATEGORIES.map(function (c) { return c.id; }).join(", ");
         const prompt =
-          "אתה מנתח דוחות אשראי וקבלות בעברית. חלץ את כל שורות ההוצאות וההכנסות מהמסמך. " +
-          "החזר JSON בלבד כמערך של אובייקטים: " +
-          "[{\"date\":\"YYYY-MM-DD\",\"description\":\"שם בית עסק או פריט\",\"amount\":123.45,\"type\":\"expense|income\",\"category\":\"...\",\"reason\":\"הסבר קצר של 2-4 מילים\"}]. " +
-          "חובה לבחור category מתוך הרשימה המדויקת הזו בלבד: " + allowedCats + ". " +
-          "כללי סיווג: חנויות בגדים/אופנה/הנעלה -> ביגוד; סופר/מכולת -> מזון; תחנות דלק -> דלק; מסעדות/בתי קפה -> בילויים; חשמל/מים/ארנונה/אינטרנט/סלולר -> חשבונות; שכירות/משכנתא/ריהוט -> דיור; רכבת/אוטובוס/מונית/חניה -> תחבורה; קופת חולים/בית מרקחת -> בריאות; קולנוע/חדר כושר -> פנאי; משכורת/זיכוי -> הכנסה.";
+          "אתה מנתח דוחות אשראי וקבלות בעברית. חלץ את כל שורות ההוצאות וההכנסות מהמסמך (דלג על שורות סיכום/יתרה). " +
+          "לכל שורה קבע תאריך (YYYY-MM-DD), שם בית עסק/תיאור נקי בעברית, סכום חיובי, סוג (expense או income), קטגוריה מתאימה והסבר קצר של 2-4 מילים.";
+        const responseSchema = {
+          type: "ARRAY",
+          items: {
+            type: "OBJECT",
+            properties: {
+              date: { type: "STRING" },
+              description: { type: "STRING" },
+              amount: { type: "NUMBER" },
+              type: { type: "STRING", enum: ["expense", "income"] },
+              category: { type: "STRING", enum: CATEGORY_IDS },
+              reason: { type: "STRING" }
+            },
+            required: ["description", "amount", "type", "category"]
+          }
+        };
         const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(key), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: base64 } }] }],
-            generationConfig: { responseMimeType: "application/json" }
+            generationConfig: {
+              responseMimeType: "application/json",
+              responseSchema: responseSchema
+            }
           })
         });
         if (!res.ok) throw new Error("Gemini API " + res.status);
@@ -707,12 +722,12 @@
             amount: Math.abs(Number(x.amount || 0)),
             category: cat,
             type: type,
-            reason: String(x.reason || "סיווג AI").trim()
+            reason: String(x.reason || "סיווג Gemini").trim()
           };
         }).filter(function (x) { return x.amount > 0; });
         const summary = {};
         rebuildSummaryFromItems(items, summary);
-        return { items: items, summary: summary, source: "Gemini AI" };
+        return { items: items, summary: summary, source: "Gemini AI (Schema)" };
       }
 
       async function extractPdfTextFallback(file) {
@@ -757,15 +772,18 @@
           return Object.assign(p, { textPreview: text.slice(0, 600), source: "CSV/טקסט" });
         }
         if (isPdf || isImg) {
+          let aiError = "";
           try {
             const aiRes = await parseWithGemini(file);
             if (aiRes && aiRes.items.length) return Object.assign(aiRes, { textPreview: "פוענח וסווג באמצעות Gemini AI" });
           } catch (err) {
+            aiError = err && err.message ? err.message : "שגיאת Gemini";
             console.warn("Gemini fallback:", err);
           }
           const fallbackText = isPdf ? await extractPdfTextFallback(file) : await extractImageOcrFallback(file);
           const p = parseReportText(fallbackText);
-          return Object.assign(p, { textPreview: fallbackText.slice(0, 600), source: isPdf ? "PDF.js" : "OCR מקומי" });
+          const srcLabel = (isPdf ? "PDF.js" : "OCR מקומי") + (aiError ? " (נפילה מ-Gemini: " + aiError + ")" : "");
+          return Object.assign(p, { textPreview: fallbackText.slice(0, 600), source: srcLabel });
         }
         return { items: [], summary: {}, textPreview: "", source: "לא נתמך" };
       }
@@ -892,6 +910,8 @@
       window.runScheduledNow = function () { const n = processScheduledTasks(); if (n) { saveState(true); render(); showToast("בוצעו " + n + " תזמונים"); } else showToast("אין תזמונים ממתינים"); };
       window.markReminderDone = function (id, status) { const s = state.scheduled.find(function (x) { return x.id === id; }); if (!s) return; s.status = status; s.executedAt = todayISO(); saveState(true); render(); };
 
+      window.clearReportPreview = function () { reportPreview = null; uploadStatusMsg = ""; render(); };
+
       window.editManualTx = function (id) {
         const t = state.transactions.find(function (x) { return x.id === id && !x.fromUpload; });
         if (!t) return;
@@ -995,7 +1015,7 @@
           const countsByCat = {};
           items.forEach(function (it) { if (it.type !== "income") countsByCat[it.category] = (countsByCat[it.category] || 0) + 1; });
           root.innerHTML = banner +
-            '<div class="card"><h2>העלאת דוח אשראי — תמונה, PDF או CSV</h2>' +
+            '<div class="card"><div class="section-header-flex"><h2 style="margin:0;">העלאת דוח אשראי — תמונה, PDF או CSV</h2>' + (reportPreview ? '<button class="btn btn-sm btn-ghost" onclick="clearReportPreview()">נקה תצוגה</button>' : '') + '</div>' +
               '<div class="upload-box">' +
                 '<div style="font-weight:800;margin-bottom:8px;">בחר תמונה, PDF, CSV או TXT — המערכת תפענח, תסווג לקטגוריות ותכניס לנתונים</div>' +
                 '<input type="file" id="reportFileInput" accept=".csv,.tsv,.txt,text/csv,text/plain,image/*,.pdf,application/pdf" />' +
@@ -1009,6 +1029,7 @@
               '<div class="grid-2">' +
                 '<div class="card">' +
                   '<div class="section-header-flex"><h3 style="margin:0;">פילוח הוצאות לפי קטגוריה</h3><strong>סה״כ: ' + formatILS(total) + '</strong></div>' +
+                  (reportPreview.source ? '<div style="margin-bottom:10px;"><span class="badge-soft" style="color:#1e1b4b;background:#e0e7ff;">מקור: ' + escapeHtml(reportPreview.source) + '</span></div>' : '') +
                   (incTotal > 0 ? '<div class="summary-cat-card" style="background:#ecfdf5;border-color:#a7f3d0;">' + catChip("הכנסה") + ' <strong class="amount-income" style="float:left;">+' + formatILS(incTotal) + '</strong></div>' : '') +
                   (entries.length ? entries.map(function (e) {
                     const pct = total ? Math.round((e[1] / total) * 100) : 0;
@@ -1076,7 +1097,7 @@
             ? await new Promise(function (res) { const r = new FileReader(); r.onload = function () { res(String(r.result || "")); }; r.onerror = function () { res(""); }; r.readAsDataURL(file); })
             : "";
           state.files.unshift({ id: "f_" + Date.now(), name: file.name, type: file.type, size: file.size || 0, uploadedAt: new Date().toLocaleString("he-IL"), dataUrl: dataUrl, textPreview: parsed.textPreview || "" });
-          reportPreview = { fileName: file.name, items: parsed.items || [], summary: parsed.summary || {} };
+          reportPreview = { fileName: file.name, source: parsed.source || "", items: parsed.items || [], summary: parsed.summary || {} };
           if (parsed.items && parsed.items.length) {
             const res = commitItemsToTransactions(parsed.items);
             uploadStatusMsg = "פוענח (" + (parsed.source || "אוטומטי") + ") והוכנסו " + res.added + " תנועות לנתונים ולסטטיסטיקות" + (res.skipped ? " (" + res.skipped + " כפילויות דולגו)" : "") + ".";
@@ -1089,7 +1110,7 @@
         const pb = document.getElementById("parsePastedBtn");
         if (pb) pb.onclick = function () {
           const parsed = parseReportText(document.getElementById("pasteReportText").value || "");
-          reportPreview = { fileName: "הדבקת דוח", items: parsed.items, summary: parsed.summary };
+          reportPreview = { fileName: "הדבקת דוח", source: "טקסט מודבק", items: parsed.items, summary: parsed.summary };
           if (parsed.items.length) {
             const res = commitItemsToTransactions(parsed.items);
             uploadStatusMsg = "פולחו והוכנסו " + res.added + " תנועות לנתונים ולסטטיסטיקות" + (res.skipped ? " (" + res.skipped + " כפילויות דולגו)" : "") + ".";
