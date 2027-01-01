@@ -631,7 +631,8 @@
 
       function commitItemsToTransactions(items) {
         let added = 0, skipped = 0, lastDate = "";
-        items.forEach(function (it) {
+        const batchId = "batch_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
+        items.forEach(function (it, i) {
           const date = normalizeDateToISO(it.date || todayISO());
           const amount = Math.abs(Number(it.amount || 0));
           if (!amount) return;
@@ -641,14 +642,15 @@
           const hash = [date, amount.toFixed(2), desc].join("|");
           if (state.transactions.some(function (t) { return t.importHash === hash; })) { skipped++; return; }
           state.transactions.push({
-            id: "imp_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+            id: "imp_" + Date.now() + "_" + i + "_" + Math.random().toString(36).slice(2, 5),
             type: type,
             amount: amount,
             category: cat,
             date: date,
-            memberId: state.activeMemberId,
+            memberId: "",
             description: desc,
             fromUpload: true,
+            uploadBatchId: batchId,
             importHash: hash
           });
           lastDate = date;
@@ -658,7 +660,7 @@
           const p = lastDate.split("-").map(Number);
           statsYear = p[0]; statsMonth = p[1] - 1;
         }
-        return { added: added, skipped: skipped };
+        return { added: added, skipped: skipped, lastDate: lastDate };
       }
 
       async function fileToBase64(file) {
@@ -826,6 +828,13 @@
         return { income: income, expense: txExp + recExp + instExp, balance: income - (txExp + recExp + instExp), txs: txs, recExp: recExp, instExp: instExp };
       }
 
+      function allTotals() {
+        const income = state.transactions.filter(function (t) { return t.type === "income"; }).reduce(function (s, t) { return s + Number(t.amount || 0); }, 0);
+        const expense = state.transactions.filter(function (t) { return t.type === "expense"; }).reduce(function (s, t) { return s + Number(t.amount || 0); }, 0);
+        const uploadExpense = state.transactions.filter(function (t) { return t.type === "expense" && t.fromUpload; }).reduce(function (s, t) { return s + Number(t.amount || 0); }, 0);
+        return { income: income, expense: expense, balance: income - expense, uploadExpense: uploadExpense };
+      }
+
       function monthKeyListForRange() {
         const endIdx = statsYear * 12 + statsMonth;
         const count = statsRange === "1y" ? 12 : statsRange === "2y" ? 24 : statsRange === "5y" ? 60 : 1;
@@ -860,6 +869,14 @@
       function openModal(html) { document.getElementById("modalBox").innerHTML = html; document.getElementById("modalBackdrop").classList.add("open"); }
       window.closeModal = function () { document.getElementById("modalBackdrop").classList.remove("open"); };
       window.setTab = function (tab) { activeTab = tab; document.querySelectorAll(".tab-btn").forEach(function (b) { b.classList.toggle("active", b.dataset.tab === tab); }); render(); };
+      window.openStatsForLastUpload = function () {
+        const lastImp = state.transactions.slice().reverse().find(function (t) { return t.fromUpload && /^\d{4}-\d{2}-\d{2}$/.test(t.date || ""); });
+        if (lastImp) {
+          const p = lastImp.date.split("-").map(Number);
+          statsYear = p[0]; statsMonth = p[1] - 1; statsRange = "1m";
+        }
+        window.setTab("stats");
+      };
 
       window.openAddMemberModal = function () {
         if (!canAddMember()) return;
@@ -912,7 +929,6 @@
         showToast(toastMsg);
       }
 
-      // מחיקה מותרת רק מתוך חלון "הכנסות / הוצאות" (activeTab === "cash")
       window.deleteTxFromCash = function (id) {
         if (activeTab !== "cash") return;
         state.transactions = state.transactions.filter(function (x) { return x.id !== id; });
@@ -1007,8 +1023,26 @@
         updateChrome();
         const root = document.getElementById("appRoot"), ym = currentMonthKey(), banner = renderReminderBanner();
         if (activeTab === "home") {
-          const tot = monthTotals(ym), recent = state.transactions.slice().sort(function (a, b) { return (b.date || "").localeCompare(a.date || ""); }).slice(0, 15);
-          root.innerHTML = banner + '<div class="grid-3" style="margin-bottom:16px;"><div class="card kpi-card income"><div class="kpi-label">הכנסות החודש</div><div class="kpi-value amount-income">' + formatILS(tot.income) + '</div></div><div class="card kpi-card expense"><div class="kpi-label">הוצאות החודש</div><div class="kpi-value amount-expense">' + formatILS(tot.expense) + '</div></div><div class="card kpi-card balance"><div class="kpi-label">יתרה חודשית</div><div class="kpi-value">' + formatILS(tot.balance) + '</div></div></div><div class="card"><h2>תנועות אחרונות</h2>' + (recent.length ? '<div class="tx-list">' + recent.map(function (t) { return '<div class="tx-item"><div class="row">' + catChip(t.category) + '<strong>' + escapeHtml(t.description || "") + '</strong><span style="color:var(--muted);font-size:0.84rem;">' + escapeHtml(t.date) + ' · ' + escapeHtml(memberName(t.memberId)) + '</span>' + (t.fromUpload ? '<span class="badge-soft" style="color:#3730a3;background:#eef2ff;">יובא מקובץ</span>' : '') + (t.fromRecurring ? '<span class="badge-soft" style="color:#0369a1;background:#e0f2fe;">קבועה אוטומטית</span>' : '') + (t.fromScheduled ? '<span class="badge-soft" style="color:#92400e;background:#fef3c7;">מתוזמן</span>' : '') + '</div><div class="' + (t.type === "income" ? "amount-income" : "amount-expense") + '">' + (t.type === "income" ? "+" : "-") + formatILS(t.amount) + '</div></div>'; }).join("") + '</div>' : '<p style="color:var(--muted);">אין עדיין תנועות.</p>') + '</div>';
+          const tot = monthTotals(ym);
+          const all = allTotals();
+          const recent = state.transactions.slice().sort(function (a, b) { return (b.date || "").localeCompare(a.date || ""); }).slice(0, 15);
+          const hasOtherMonthUpload = state.transactions.some(function (t) { return t.fromUpload && monthKeyFromDate(t.date) !== ym; });
+          root.innerHTML = banner +
+            '<div class="grid-3" style="margin-bottom:12px;">' +
+              '<div class="card kpi-card income"><div class="kpi-label">הכנסות החודש (' + ym + ')</div><div class="kpi-value amount-income">' + formatILS(tot.income) + '</div></div>' +
+              '<div class="card kpi-card expense"><div class="kpi-label">הוצאות החודש (' + ym + ')</div><div class="kpi-value amount-expense">' + formatILS(tot.expense) + '</div></div>' +
+              '<div class="card kpi-card balance"><div class="kpi-label">יתרה חודשית</div><div class="kpi-value">' + formatILS(tot.balance) + '</div></div>' +
+            '</div>' +
+            '<div class="card" style="padding:12px 16px;">' +
+              '<div class="section-header-flex" style="margin:0;">' +
+                '<div class="row" style="gap:14px;">' +
+                  '<span><strong>סה״כ הוצאות מצטבר (כולל דוחות):</strong> <span class="amount-expense">' + formatILS(all.expense) + '</span></span>' +
+                  (all.uploadExpense > 0 ? '<span class="badge-soft" style="color:#3730a3;background:#eef2ff;">מדוחות אשראי: ' + formatILS(all.uploadExpense) + '</span>' : '') +
+                '</div>' +
+                (hasOtherMonthUpload ? '<button class="btn btn-sm btn-primary" onclick="openStatsForLastUpload()">צפה בחודש של הדוח בסטטיסטיקות</button>' : '') +
+              '</div>' +
+            '</div>' +
+            '<div class="card"><h2>תנועות אחרונות</h2>' + (recent.length ? '<div class="tx-list">' + recent.map(function (t) { return '<div class="tx-item"><div class="row">' + catChip(t.category) + '<strong>' + escapeHtml(t.description || "") + '</strong><span style="color:var(--muted);font-size:0.84rem;">' + escapeHtml(t.date) + ' · ' + escapeHtml(memberName(t.memberId)) + '</span>' + (t.fromUpload ? '<span class="badge-soft" style="color:#3730a3;background:#eef2ff;">יובא מקובץ</span>' : '') + (t.fromRecurring ? '<span class="badge-soft" style="color:#0369a1;background:#e0f2fe;">קבועה אוטומטית</span>' : '') + (t.fromScheduled ? '<span class="badge-soft" style="color:#92400e;background:#fef3c7;">מתוזמן</span>' : '') + '</div><div class="' + (t.type === "income" ? "amount-income" : "amount-expense") + '">' + (t.type === "income" ? "+" : "-") + formatILS(t.amount) + '</div></div>'; }).join("") + '</div>' : '<p style="color:var(--muted);">אין עדיין תנועות.</p>') + '</div>';
         } else if (activeTab === "members") {
           root.innerHTML = banner + '<div class="card"><div class="section-header-flex"><h2 style="margin:0;">משתתפים (' + (PURPOSE_LABELS[state.purpose] || "זוג") + ')</h2>' + (canAddMember() ? '<button class="btn btn-primary" onclick="openAddMemberModal()">+ הצטרף / הוסף משתתף</button>' : '') + '</div><div class="tx-list">' + state.members.map(function (m) { return '<div class="tx-item"><strong>' + escapeHtml(m.name) + '</strong><button class="btn btn-sm btn-danger" onclick="removeMember(\'' + m.id + '\')">הסר</button></div>'; }).join("") + '</div></div>';
         } else if (activeTab === "cash") {
@@ -1061,7 +1095,7 @@
                 '<input type="file" id="reportFileInput" accept=".csv,.tsv,.txt,text/csv,text/plain,image/*,.pdf,application/pdf" />' +
                 '<div class="upload-status">' + escapeHtml(uploadStatusMsg) + '</div>' +
                 '<div style="font-size:0.78rem;color:#475569;margin-top:6px;">סטטוס פענוח AI: ' + (getGeminiKey() ? 'Gemini AI פעיל ✓' : 'חסר מפתח Gemini — פתח ☰ והדבק מפתח AIza...') + '</div>' +
-                (reportPreview ? '<div class="row" style="justify-content:center;margin-top:8px;"><button class="btn btn-primary btn-sm" onclick="window.setTab(\'cash\')">מחיקת פריטים ב-הכנסות / הוצאות</button><button class="btn btn-ghost btn-sm" onclick="window.setTab(\'stats\')">עבור לסטטיסטיקות</button></div>' : '') +
+                (reportPreview ? '<div class="row" style="justify-content:center;margin-top:8px;"><button class="btn btn-primary btn-sm" onclick="window.setTab(\'home\')">עבור לראשי</button><button class="btn btn-ghost btn-sm" onclick="openStatsForLastUpload()">עבור לסטטיסטיקות</button></div>' : '') +
               '</div>' +
               '<div style="margin-top:12px;"><label class="field">או הדבק שורות מתוך הדוח<textarea id="pasteReportText" class="field-input" rows="3" placeholder="01/01/2027 זארה ביגוד 280&#10;02/01/2027 שופרסל 410"></textarea></label><button class="btn btn-primary btn-sm" id="parsePastedBtn" style="margin-top:8px;">פלח והכנס לנתונים</button></div>' +
             '</div>' +
