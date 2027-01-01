@@ -216,9 +216,13 @@
     .bar-meta { display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 4px; gap: 8px; }
     .bar-track { height: 11px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
     .bar-fill { height: 100%; border-radius: 999px; }
+    .year-bar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+    .year-btn { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); background: #f8fafc; cursor: pointer; font-weight: 700; font-size: 0.84rem; }
+    .year-btn.active { background: #0f172a; color: #fff; border-color: #0f172a; }
     .month-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: 8px; margin-bottom: 14px; }
     .month-btn { padding: 8px 6px; border-radius: 10px; border: 1px solid var(--border); background: #fff; cursor: pointer; font-weight: 700; font-size: 0.82rem; }
     .month-btn.active { background: var(--indigo-2); color: #fff; border-color: var(--indigo-2); }
+    .selected-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
     .donut-wrap { display: flex; align-items: center; justify-content: center; gap: 18px; flex-wrap: wrap; }
     .donut-legend { display: flex; flex-direction: column; gap: 6px; min-width: 170px; flex: 1; }
     .legend-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.85rem; }
@@ -371,6 +375,8 @@
       let statsMonth = new Date().getMonth();
       let statsRange = "1m";
       let statsMode = "shared";
+      let statsMultiSelect = false;
+      let selectedMonthKeys = new Set();
       let reportPreview = null;
       let uploadBillingDate = "";
       let uploadStatusMsg = "";
@@ -389,6 +395,14 @@
       function currentMonthKey() {
         const d = new Date();
         return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+      }
+      function makeMonthKey(y, m) {
+        return y + "-" + String(m + 1).padStart(2, "0");
+      }
+      function formatMonthKeyHe(ym) {
+        const p = String(ym || "").split("-").map(Number);
+        if (p.length < 2 || !p[0] || !p[1]) return ym;
+        return (MONTHS_HE[p[1] - 1] || p[1]) + " " + p[0];
       }
       function isLastDayOfMonth(d) {
         return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getMonth() !== d.getMonth();
@@ -515,6 +529,15 @@
       function memberName(id) { const m = state.members.find(function (x) { return x.id === id; }); return m ? m.name : "משותף"; }
       function monthKeyFromDate(d) { return (!d || d.length < 7) ? currentMonthKey() : d.slice(0, 7); }
       function formatILS(n) { return "₪" + Number(n || 0).toLocaleString("he-IL", { maximumFractionDigits: 0 }); }
+
+      function availableYears() {
+        const years = new Set([2026, 2027, new Date().getFullYear(), statsYear]);
+        state.transactions.forEach(function (t) {
+          const y = Number((t.date || "").slice(0, 4));
+          if (y >= 2020 && y <= 2035) years.add(y);
+        });
+        return Array.from(years).sort(function (a, b) { return a - b; });
+      }
 
       function detectTypeAndCategory(text) {
         const t = String(text || "").toLowerCase();
@@ -852,7 +875,10 @@
         return { income: income, expense: expense, balance: income - expense, uploadExpense: uploadExpense };
       }
 
-      function monthKeyListForRange() {
+      function activeStatsMonthKeys() {
+        if (selectedMonthKeys.size > 0) {
+          return Array.from(selectedMonthKeys).sort();
+        }
         const endIdx = statsYear * 12 + statsMonth;
         const count = statsRange === "1y" ? 12 : statsRange === "2y" ? 24 : statsRange === "5y" ? 60 : 1;
         const list = [];
@@ -890,9 +916,44 @@
         const lastImp = state.transactions.slice().reverse().find(function (t) { return t.fromUpload && /^\d{4}-\d{2}-\d{2}$/.test(t.date || ""); });
         if (lastImp) {
           const p = lastImp.date.split("-").map(Number);
-          statsYear = p[0]; statsMonth = p[1] - 1; statsRange = "1m";
+          statsYear = p[0]; statsMonth = p[1] - 1; statsRange = "1m"; selectedMonthKeys.clear(); statsMultiSelect = false;
         }
         window.setTab("stats");
+      };
+
+      window.selectStatsYear = function (y) {
+        statsYear = Number(y);
+        render();
+      };
+      window.clickStatsMonth = function (mIdx) {
+        const key = makeMonthKey(statsYear, mIdx);
+        statsMonth = mIdx;
+        if (statsMultiSelect) {
+          if (selectedMonthKeys.has(key)) selectedMonthKeys.delete(key);
+          else selectedMonthKeys.add(key);
+        } else {
+          selectedMonthKeys.clear();
+          statsRange = "1m";
+        }
+        render();
+      };
+      window.toggleMultiSelectMonths = function () {
+        statsMultiSelect = !statsMultiSelect;
+        if (statsMultiSelect && selectedMonthKeys.size === 0) {
+          selectedMonthKeys.add(makeMonthKey(statsYear, statsMonth));
+        }
+        render();
+      };
+      window.clearSelectedMonths = function () {
+        selectedMonthKeys.clear();
+        statsMultiSelect = false;
+        statsRange = "1m";
+        render();
+      };
+      window.removeSelectedMonthKey = function (key) {
+        selectedMonthKeys.delete(key);
+        if (selectedMonthKeys.size === 0) statsMultiSelect = false;
+        render();
       };
 
       window.applyBillingDateToLastUpload = function (newDate) {
@@ -932,7 +993,7 @@
 
       window.openResetConfirmModal = function () {
         openModal('<h3 style="color:#9f1239;">אישור איפוס מלא</h3><p style="color:#334155;margin:10px 0 16px;">האם אתה בטוח שברצונך למחוק את כל התנועות, המשתתפים, ההוצאות הקבועות, התשלומים, התזמונים והקבצים?</p><div class="row" style="justify-content:flex-end;"><button type="button" class="btn btn-ghost" onclick="closeModal()">ביטול</button><button type="button" class="btn btn-danger" id="confirmResetBtn">כן, אפס הכל</button></div>');
-        document.getElementById("confirmResetBtn").onclick = function () { state = defaultState(); uploadBillingDate = ""; selectedUploadTxIds.clear(); lastConfirmedCloudTs = 0; saveState(true); closeModal(); toggleDrawer(false); window.setTab("home"); showToast("כל הנתונים אופסו"); };
+        document.getElementById("confirmResetBtn").onclick = function () { state = defaultState(); uploadBillingDate = ""; selectedMonthKeys.clear(); statsMultiSelect = false; selectedUploadTxIds.clear(); lastConfirmedCloudTs = 0; saveState(true); closeModal(); toggleDrawer(false); window.setTab("home"); showToast("כל הנתונים אופסו"); };
       };
 
       window.removeMember = function (id) { state.members = state.members.filter(function (m) { return m.id !== id; }); saveState(true); render(); };
@@ -940,7 +1001,7 @@
       window.deleteInstallment = function (id) { state.installments = state.installments.filter(function (i) { return i.id !== id; }); saveState(true); render(); };
       window.deleteScheduled = function (id) { state.scheduled = state.scheduled.filter(function (s) { return s.id !== id; }); saveState(true); render(); };
       window.deleteFile = function (id) { state.files = state.files.filter(function (f) { return f.id !== id; }); saveState(true); render(); };
-      window.shiftStatsMonth = function (d) { const idx = statsYear * 12 + statsMonth + d; statsYear = Math.floor(idx / 12); statsMonth = ((idx % 12) + 12) % 12; render(); };
+      window.shiftStatsMonth = function (d) { const idx = statsYear * 12 + statsMonth + d; statsYear = Math.floor(idx / 12); statsMonth = ((idx % 12) + 12) % 12; selectedMonthKeys.clear(); statsMultiSelect = false; statsRange = "1m"; render(); };
       window.runRecurringNow = function () { const n = processRecurringAuto(true); if (n) { saveState(true); render(); showToast("נרשמו " + n + " הוצאות קבועות"); } else showToast("כל ההוצאות הקבועות כבר רשומות לחודש זה"); };
       window.runScheduledNow = function () { const n = processScheduledTasks(); if (n) { saveState(true); render(); showToast("בוצעו " + n + " תזמונים"); } else showToast("אין תזמונים ממתינים"); };
       window.markReminderDone = function (id, status) { const s = state.scheduled.find(function (x) { return x.id === id; }); if (!s) return; s.status = status; s.executedAt = todayISO(); saveState(true); render(); };
@@ -1029,7 +1090,7 @@
         const ctx = canvas.getContext("2d");
         const w = Math.max(320, canvas.getBoundingClientRect().width || 640), h = 260, dpr = window.devicePixelRatio || 1;
         canvas.width = w * dpr; canvas.height = h * dpr; ctx.scale(dpr, dpr); ctx.clearRect(0, 0, w, h);
-        const ymList = monthKeyListForRange(), chunk = Math.ceil(ymList.length / 12);
+        const ymList = activeStatsMonthKeys(), chunk = Math.ceil(ymList.length / 12);
         trendBuckets = [];
         for (let i = 0; i < ymList.length; i += chunk) {
           const slice = ymList.slice(i, i + chunk);
@@ -1048,7 +1109,7 @@
         });
         canvas.onclick = function (ev) {
           const idx = Math.floor((ev.clientX - canvas.getBoundingClientRect().left - padL) / step);
-          if (idx >= 0 && idx < trendBuckets.length) { const p = trendBuckets[idx].lastYm.split("-").map(Number); statsYear = p[0]; statsMonth = p[1] - 1; render(); }
+          if (idx >= 0 && idx < trendBuckets.length) { const p = trendBuckets[idx].lastYm.split("-").map(Number); statsYear = p[0]; statsMonth = p[1] - 1; selectedMonthKeys.clear(); statsMultiSelect = false; statsRange = "1m"; render(); }
         };
       }
 
@@ -1174,12 +1235,51 @@
               '</div>' : '');
         } else if (activeTab === "stats") {
           const mFilter = statsMode === "personal" ? (state.activeMemberId || "__none__") : null;
-          const ymList = monthKeyListForRange();
+          const ymList = activeStatsMonthKeys();
+          const isCustomMulti = selectedMonthKeys.size > 0;
           let totalInc = 0, totalExp = 0; const catTotals = {};
           ymList.forEach(function (k) { const t = monthTotals(k, mFilter); totalInc += t.income; totalExp += t.expense; t.txs.filter(function (x) { return x.type === "expense"; }).forEach(function (x) { catTotals[x.category] = (catTotals[x.category] || 0) + Number(x.amount || 0); }); if (t.recExp > 0) catTotals["אחר"] = (catTotals["אחר"] || 0) + t.recExp; if (t.instExp > 0) catTotals["אחר"] = (catTotals["אחר"] || 0) + t.instExp; });
           const maxCat = Math.max.apply(null, [1].concat(Object.values(catTotals)));
           const rangeLabels = { "1m": "חודש", "1y": "שנה", "2y": "שנתיים", "5y": "5 שנים" };
-          root.innerHTML = banner + '<div class="card"><div class="section-header-flex"><h2 style="margin:0;">סטטיסטיקות (' + rangeLabels[statsRange] + ' · ' + (statsMode === "personal" ? "אישי" : "משותף") + ') — ' + MONTHS_HE[statsMonth] + ' ' + statsYear + '</h2><div class="row"><button class="btn btn-sm btn-ghost" onclick="shiftStatsMonth(-1)">◀</button><button class="btn btn-sm btn-ghost" onclick="shiftStatsMonth(1)">▶</button></div></div><div class="row" style="margin-bottom:10px;"><button class="btn btn-sm ' + (statsMode === "shared" ? "btn-primary" : "btn-ghost") + '" id="modeSharedBtn">משותף</button><button class="btn btn-sm ' + (statsMode === "personal" ? "btn-primary" : "btn-ghost") + '" id="modePersonalBtn">אישי</button>' + Object.keys(rangeLabels).map(function (rk) { return '<button class="btn btn-sm ' + (statsRange === rk ? "btn-primary" : "btn-ghost") + '" data-range="' + rk + '">' + rangeLabels[rk] + '</button>'; }).join("") + '</div><div class="month-grid">' + MONTHS_HE.map(function (n, i) { return '<button class="month-btn ' + (i === statsMonth ? "active" : "") + '" onclick="statsMonth=' + i + ';render();">' + n + '</button>'; }).join("") + '</div><div class="grid-3" style="margin-bottom:16px;"><div class="card kpi-card income" style="margin:0;"><div class="kpi-label">הכנסות בטווח</div><div class="kpi-value amount-income">' + formatILS(totalInc) + '</div></div><div class="card kpi-card expense" style="margin:0;"><div class="kpi-label">הוצאות בטווח</div><div class="kpi-value amount-expense">' + formatILS(totalExp) + '</div></div><div class="card kpi-card balance" style="margin:0;"><div class="kpi-label">יתרה בטווח</div><div class="kpi-value">' + formatILS(totalInc - totalExp) + '</div></div></div><div class="grid-2"><div class="card" style="margin:0;"><h3>פילוח הוצאות (Donut)</h3>' + buildDonutSvg(catTotals) + '</div><div class="card" style="margin:0;"><h3>פירוט קטגוריות</h3>' + (Object.keys(catTotals).length ? Object.entries(catTotals).sort(function (a, b) { return b[1] - a[1]; }).map(function (entry) { return '<div class="bar-row"><div class="bar-meta">' + catChip(entry[0]) + '<strong>' + formatILS(entry[1]) + '</strong></div><div class="bar-track"><div class="bar-fill" style="width:' + ((entry[1] / maxCat) * 100) + '%;background:' + catMeta(entry[0]).color + ';"></div></div></div>'; }).join("") : '<p style="color:var(--muted);">אין הוצאות בטווח זה.</p>') + '</div></div></div><div class="card"><h3>מגמת הכנסות מול הוצאות (לחץ על עמודה לבחירת חודש)</h3><div class="canvas-wrap"><canvas id="trendCanvas"></canvas></div></div>';
+          const years = availableYears();
+          const headerTitle = isCustomMulti
+            ? ("נבחרו " + ymList.length + " חודשים")
+            : (MONTHS_HE[statsMonth] + " " + statsYear + " (" + rangeLabels[statsRange] + ")");
+          root.innerHTML = banner +
+            '<div class="card">' +
+              '<div class="section-header-flex">' +
+                '<h2 style="margin:0;">סטטיסטיקות — ' + escapeHtml(headerTitle) + ' · ' + (statsMode === "personal" ? "אישי" : "משותף") + '</h2>' +
+                '<div class="row">' +
+                  '<button class="btn btn-sm ' + (statsMultiSelect ? "btn-amber" : "btn-ghost") + '" onclick="toggleMultiSelectMonths()">' + (statsMultiSelect ? "✓ בחירת כמה חודשים פעילה" : "בחר כמה חודשים (2026/2027)") + '</button>' +
+                  (isCustomMulti ? '<button class="btn btn-sm btn-ghost" onclick="clearSelectedMonths()">נקה בחירה</button>' : '') +
+                  '<button class="btn btn-sm btn-ghost" onclick="shiftStatsMonth(-1)">◀</button>' +
+                  '<button class="btn btn-sm btn-ghost" onclick="shiftStatsMonth(1)">▶</button>' +
+                '</div>' +
+              '</div>' +
+              '<div class="year-bar">' +
+                '<span style="font-size:0.84rem;font-weight:700;color:var(--muted);">שנה:</span>' +
+                years.map(function (y) {
+                  return '<button class="year-btn ' + (y === statsYear ? "active" : "") + '" onclick="selectStatsYear(' + y + ')">' + y + '</button>';
+                }).join("") +
+              '</div>' +
+              '<div class="row" style="margin-bottom:10px;">' +
+                '<button class="btn btn-sm ' + (statsMode === "shared" ? "btn-primary" : "btn-ghost") + '" id="modeSharedBtn">משותף</button>' +
+                '<button class="btn btn-sm ' + (statsMode === "personal" ? "btn-primary" : "btn-ghost") + '" id="modePersonalBtn">אישי</button>' +
+                Object.keys(rangeLabels).map(function (rk) { return '<button class="btn btn-sm ' + (!isCustomMulti && statsRange === rk ? "btn-primary" : "btn-ghost") + '" data-range="' + rk + '">' + rangeLabels[rk] + '</button>'; }).join("") +
+              '</div>' +
+              (isCustomMulti ?
+                '<div class="selected-chips">' + ymList.map(function (k) {
+                  return '<span class="badge-soft" style="color:#1e1b4b;background:#e0e7ff;gap:6px;">' + escapeHtml(formatMonthKeyHe(k)) + ' <button type="button" onclick="removeSelectedMonthKey(\'' + k + '\')" style="border:none;background:none;cursor:pointer;font-weight:800;color:#1e1b4b;">✕</button></span>';
+                }).join("") + '</div>' : '') +
+              '<div class="month-grid">' + MONTHS_HE.map(function (n, i) {
+                const k = makeMonthKey(statsYear, i);
+                const isActive = isCustomMulti ? selectedMonthKeys.has(k) : (i === statsMonth && statsRange === "1m");
+                return '<button class="month-btn ' + (isActive ? "active" : "") + '" onclick="clickStatsMonth(' + i + ')">' + n + '</button>';
+              }).join("") + '</div>' +
+              '<div class="grid-3" style="margin-bottom:16px;"><div class="card kpi-card income" style="margin:0;"><div class="kpi-label">הכנסות בטווח</div><div class="kpi-value amount-income">' + formatILS(totalInc) + '</div></div><div class="card kpi-card expense" style="margin:0;"><div class="kpi-label">הוצאות בטווח</div><div class="kpi-value amount-expense">' + formatILS(totalExp) + '</div></div><div class="card kpi-card balance" style="margin:0;"><div class="kpi-label">יתרה בטווח</div><div class="kpi-value">' + formatILS(totalInc - totalExp) + '</div></div></div>' +
+              '<div class="grid-2"><div class="card" style="margin:0;"><h3>פילוח הוצאות (Donut)</h3>' + buildDonutSvg(catTotals) + '</div><div class="card" style="margin:0;"><h3>פירוט קטגוריות</h3>' + (Object.keys(catTotals).length ? Object.entries(catTotals).sort(function (a, b) { return b[1] - a[1]; }).map(function (entry) { return '<div class="bar-row"><div class="bar-meta">' + catChip(entry[0]) + '<strong>' + formatILS(entry[1]) + '</strong></div><div class="bar-track"><div class="bar-fill" style="width:' + ((entry[1] / maxCat) * 100) + '%;background:' + catMeta(entry[0]).color + ';"></div></div></div>'; }).join("") : '<p style="color:var(--muted);">אין הוצאות בטווח זה.</p>') + '</div></div>' +
+            '</div>' +
+            '<div class="card"><h3>מגמת הכנסות מול הוצאות (לחץ על עמודה לבחירת חודש)</h3><div class="canvas-wrap"><canvas id="trendCanvas"></canvas></div></div>';
           setTimeout(function () { drawTrendCanvas(mFilter); }, 0);
         } else if (activeTab === "files") {
           root.innerHTML = banner + '<div class="card"><h2>קבצים שהועלו (' + state.files.length + ')</h2><div class="files-grid">' + state.files.map(function (f) { return '<div class="file-card"><div class="file-thumb">' + (f.type && f.type.startsWith("image/") && f.dataUrl ? '<img src="' + f.dataUrl + '" />' : '<strong>' + escapeHtml(f.type || "קובץ") + '</strong>') + '</div><div style="padding:12px;"><strong>' + escapeHtml(f.name) + '</strong><div class="row" style="margin-top:8px;"><button class="btn btn-sm btn-ghost" onclick="previewFile(\'' + f.id + '\')">צפה</button><button class="btn btn-sm btn-danger" onclick="deleteFile(\'' + f.id + '\')">מחק</button></div></div></div>'; }).join("") + '</div></div>';
@@ -1199,7 +1299,7 @@
         const ms = document.getElementById("modeSharedBtn"), mp = document.getElementById("modePersonalBtn");
         if (ms) ms.onclick = function () { statsMode = "shared"; render(); };
         if (mp) mp.onclick = function () { statsMode = "personal"; render(); };
-        document.querySelectorAll("[data-range]").forEach(function (b) { b.onclick = function () { statsRange = b.dataset.range; render(); }; });
+        document.querySelectorAll("[data-range]").forEach(function (b) { b.onclick = function () { selectedMonthKeys.clear(); statsMultiSelect = false; statsRange = b.dataset.range; render(); }; });
 
         const bdi = document.getElementById("billingDateInput");
         if (bdi) bdi.onchange = function (e) { uploadBillingDate = normalizeDateToISO(e.target.value); };
