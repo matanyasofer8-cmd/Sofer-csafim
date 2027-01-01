@@ -372,6 +372,7 @@
       let statsRange = "1m";
       let statsMode = "shared";
       let reportPreview = null;
+      let uploadBillingDate = "";
       let uploadStatusMsg = "";
       let selectedUploadTxIds = new Set();
       let lastConfirmedCloudTs = 0;
@@ -393,7 +394,7 @@
         return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getMonth() !== d.getMonth();
       }
       function normalizeDateToISO(str) {
-        if (!str) return todayISO();
+        if (!str) return "";
         const s = String(str).replace(/[\u200e\u200f\u202a-\u202e]/g, "").trim();
         if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
         const m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/);
@@ -403,7 +404,7 @@
           const yyyy = m[3].length === 2 ? ("20" + m[3]) : m[3];
           return yyyy + "-" + mm + "-" + dd;
         }
-        return todayISO();
+        return "";
       }
       function updateLiveClock() {
         const el = document.getElementById("liveClockBadge");
@@ -603,7 +604,7 @@
           }
           if (isNaN(amt) || amt <= 0) return;
           const dateMatch = line.match(/\b(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|\d{4}-\d{2}-\d{2})\b/);
-          const date = dateMatch ? normalizeDateToISO(dateMatch[1]) : lastSeenDate;
+          const date = dateMatch ? (normalizeDateToISO(dateMatch[1]) || lastSeenDate) : lastSeenDate;
           if (dateMatch) lastSeenDate = date;
           const descParts = cols.length > 1 ? cols.filter(function (_, i) { return i !== amtIdx; }) : [line];
           const description = descParts.join(" ").replace(dateMatch ? dateMatch[0] : "", "").trim() || ("שורה " + (idx + 1));
@@ -615,7 +616,7 @@
           items.push({ date: date, description: description, amount: amt, category: category, type: type, reason: "זיהוי טקסט/מילון" });
         });
         rebuildSummaryFromItems(items, summary);
-        return { items: items, summary: summary };
+        return { items: items, summary: summary, billingDate: "" };
       }
 
       function rebuildSummaryFromItems(items, target) {
@@ -629,38 +630,45 @@
         return sum;
       }
 
-      function commitItemsToTransactions(items) {
+      function commitItemsToTransactions(items, billingDateOverride) {
+        const effectiveBillingDate = normalizeDateToISO(billingDateOverride || uploadBillingDate);
         let added = 0, skipped = 0, lastDate = "";
         const batchId = "batch_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
         items.forEach(function (it, i) {
-          const date = normalizeDateToISO(it.date || todayISO());
+          const origDate = normalizeDateToISO(it.date) || todayISO();
+          const finalDate = effectiveBillingDate || origDate;
           const amount = Math.abs(Number(it.amount || 0));
           if (!amount) return;
-          const desc = String(it.description || "תנועה").trim();
-          const cat = normalizeCategoryName(it.category, desc);
+          const baseDesc = String(it.description || "תנועה").trim();
+          const desc = (effectiveBillingDate && effectiveBillingDate !== origDate)
+            ? (baseDesc + " (עסקה: " + origDate + ")")
+            : baseDesc;
+          const cat = normalizeCategoryName(it.category, baseDesc);
           const type = it.type === "income" || cat === "הכנסה" ? "income" : "expense";
-          const hash = [date, amount.toFixed(2), desc].join("|");
+          const hash = [finalDate, origDate, amount.toFixed(2), baseDesc].join("|");
           if (state.transactions.some(function (t) { return t.importHash === hash; })) { skipped++; return; }
           state.transactions.push({
             id: "imp_" + Date.now() + "_" + i + "_" + Math.random().toString(36).slice(2, 5),
             type: type,
             amount: amount,
             category: cat,
-            date: date,
+            date: finalDate,
+            originalDate: origDate,
+            billingDate: effectiveBillingDate || "",
             memberId: "",
             description: desc,
             fromUpload: true,
             uploadBatchId: batchId,
             importHash: hash
           });
-          lastDate = date;
+          lastDate = finalDate;
           added++;
         });
         if (lastDate && /^\d{4}-\d{2}-\d{2}$/.test(lastDate)) {
           const p = lastDate.split("-").map(Number);
           statsYear = p[0]; statsMonth = p[1] - 1;
         }
-        return { added: added, skipped: skipped, lastDate: lastDate };
+        return { added: added, skipped: skipped, lastDate: lastDate, billingDate: effectiveBillingDate };
       }
 
       async function fileToBase64(file) {
@@ -686,14 +694,23 @@
           throw new Error(modelName + " (" + res.status + ")" + (detail ? ": " + detail : ""));
         }
         const data = await res.json();
-        const rawText = (((data.candidates || [])[0] || {}).content || {}).parts?.[0]?.text || "[]";
+        const rawText = (((data.candidates || [])[0] || {}).content || {}).parts?.[0]?.text || "{}";
         const cleaned = rawText.replace(/```json|```/gi, "").trim();
+        let parsedObj = null;
+        const firstBrace = cleaned.indexOf("{");
+        const lastBrace = cleaned.lastIndexOf("}");
         const firstBracket = cleaned.indexOf("[");
         const lastBracket = cleaned.lastIndexOf("]");
-        const jsonSlice = (firstBracket !== -1 && lastBracket !== -1) ? cleaned.slice(firstBracket, lastBracket + 1) : cleaned;
-        const arr = JSON.parse(jsonSlice);
-        if (!Array.isArray(arr)) throw new Error("פורמט JSON לא תקין");
-        return arr;
+        if (firstBrace !== -1 && lastBrace !== -1 && (firstBracket === -1 || firstBrace < firstBracket)) {
+          parsedObj = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+        } else if (firstBracket !== -1 && lastBracket !== -1) {
+          parsedObj = { billingDate: "", items: JSON.parse(cleaned.slice(firstBracket, lastBracket + 1)) };
+        } else {
+          parsedObj = JSON.parse(cleaned);
+        }
+        const arr = Array.isArray(parsedObj) ? parsedObj : (Array.isArray(parsedObj && parsedObj.items) ? parsedObj.items : []);
+        const billingDate = (!Array.isArray(parsedObj) && parsedObj && parsedObj.billingDate) ? normalizeDateToISO(parsedObj.billingDate) : "";
+        return { items: arr, billingDate: billingDate };
       }
 
       async function parseWithGemini(file) {
@@ -702,31 +719,31 @@
         const base64 = await fileToBase64(file);
         const mime = file.type || (/\.pdf$/i.test(file.name) ? "application/pdf" : "image/jpeg");
         const prompt =
-          "קרא את התמונה/מסמך של דוח האשראי או הקבלות וחלץ את כל השורות של הוצאות, תשלומים, עמלות והכנסות — בלי לדלג על אף שורה ובלי לקצר. " +
-          "החזר JSON בלבד (מערך של אובייקטים) בפורמט הזה בדיוק: " +
-          '[{"date":"YYYY-MM-DD","description":"שם בית עסק","amount":123.45,"type":"expense","category":"מזון","reason":"קצר"}] ' +
+          "קרא את התמונה/מסמך של דוח האשראי או הקבלות וחלץ את תאריך החיוב הכללי של הדוח/הכרטיס (אם מופיע, למשל מועד החיוב בבנק) ואת כל השורות של הוצאות, תשלומים, עמלות והכנסות — בלי לדלג על אף שורה. " +
+          "החזר JSON בלבד בפורמט הזה בדיוק: " +
+          '{"billingDate":"YYYY-MM-DD","items":[{"date":"YYYY-MM-DD","description":"שם בית עסק","amount":123.45,"type":"expense","category":"מזון","reason":"קצר"}]} ' +
           "קטגוריות אפשריות בלבד: " + CATEGORY_IDS.join(", ") + ". " +
           "אם סוג השורה הוא הכנסה/זיכוי השתמש ב-type: \"income\". דלג רק על כותרות, מספרי כרטיס ושורות סיכום סופיות.";
 
         const models = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
-        let arr = null, usedModel = "", lastErr = null;
+        let resObj = null, usedModel = "", lastErr = null;
         for (let i = 0; i < models.length; i++) {
           try {
-            arr = await callGeminiModel(models[i], key, mime, base64, prompt);
+            resObj = await callGeminiModel(models[i], key, mime, base64, prompt);
             usedModel = models[i];
             break;
           } catch (err) {
             lastErr = err;
           }
         }
-        if (!arr) throw lastErr || new Error("כשל בפענוח Gemini");
+        if (!resObj) throw lastErr || new Error("כשל בפענוח Gemini");
 
-        const items = arr.map(function (x) {
+        const items = (resObj.items || []).map(function (x) {
           const desc = String(x.description || "").trim() || "תנועה מדוח";
           const cat = normalizeCategoryName(x.category, desc);
           const type = x.type === "income" || cat === "הכנסה" ? "income" : "expense";
           return {
-            date: normalizeDateToISO(x.date),
+            date: normalizeDateToISO(x.date) || todayISO(),
             description: desc,
             amount: Math.abs(Number(x.amount || 0)),
             category: cat,
@@ -736,7 +753,7 @@
         }).filter(function (x) { return x.amount > 0; });
         const summary = {};
         rebuildSummaryFromItems(items, summary);
-        return { items: items, summary: summary, source: "Gemini (" + usedModel + ")" };
+        return { items: items, summary: summary, billingDate: resObj.billingDate || "", source: "Gemini (" + usedModel + ")" };
       }
 
       async function readTextFileSmart(file) {
@@ -765,7 +782,7 @@
           const aiRes = await parseWithGemini(file);
           return Object.assign(aiRes, { textPreview: "פוענח וסווג באמצעות Gemini AI" });
         }
-        return { items: [], summary: {}, textPreview: "", source: "לא נתמך" };
+        return { items: [], summary: {}, billingDate: "", textPreview: "", source: "לא נתמך" };
       }
 
       function processRecurringAuto(forceNow) {
@@ -878,6 +895,29 @@
         window.setTab("stats");
       };
 
+      window.applyBillingDateToLastUpload = function (newDate) {
+        const norm = normalizeDateToISO(newDate);
+        uploadBillingDate = norm;
+        if (!norm) return;
+        let updated = 0;
+        state.transactions.forEach(function (t) {
+          if (!t.fromUpload) return;
+          const origDate = t.originalDate || t.date;
+          t.originalDate = origDate;
+          t.billingDate = norm;
+          t.date = norm;
+          const baseDesc = String(t.description || "").replace(/\s*\(עסקה:\s*\d{4}-\d{2}-\d{2}\)\s*$/, "").trim();
+          t.description = (norm !== origDate) ? (baseDesc + " (עסקה: " + origDate + ")") : baseDesc;
+          t.importHash = [norm, origDate, Number(t.amount || 0).toFixed(2), baseDesc].join("|");
+          updated++;
+        });
+        const p = norm.split("-").map(Number);
+        statsYear = p[0]; statsMonth = p[1] - 1;
+        saveState(true);
+        render();
+        showToast("שויכו " + updated + " תנועות לתאריך חיוב " + norm);
+      };
+
       window.openAddMemberModal = function () {
         if (!canAddMember()) return;
         openModal('<h3>הצטרפות / הוספת משתתף</h3><form id="addMemberForm" class="form-grid" style="margin-top:12px;"><label class="field" style="grid-column:1/-1;">שם המשתתף<input type="text" id="newMemberName" required /></label><div class="row" style="grid-column:1/-1;justify-content:flex-end;"><button type="button" class="btn btn-ghost" onclick="closeModal()">ביטול</button><button type="submit" class="btn btn-primary">הוסף</button></div></form>');
@@ -892,7 +932,7 @@
 
       window.openResetConfirmModal = function () {
         openModal('<h3 style="color:#9f1239;">אישור איפוס מלא</h3><p style="color:#334155;margin:10px 0 16px;">האם אתה בטוח שברצונך למחוק את כל התנועות, המשתתפים, ההוצאות הקבועות, התשלומים, התזמונים והקבצים?</p><div class="row" style="justify-content:flex-end;"><button type="button" class="btn btn-ghost" onclick="closeModal()">ביטול</button><button type="button" class="btn btn-danger" id="confirmResetBtn">כן, אפס הכל</button></div>');
-        document.getElementById("confirmResetBtn").onclick = function () { state = defaultState(); selectedUploadTxIds.clear(); lastConfirmedCloudTs = 0; saveState(true); closeModal(); toggleDrawer(false); window.setTab("home"); showToast("כל הנתונים אופסו"); };
+        document.getElementById("confirmResetBtn").onclick = function () { state = defaultState(); uploadBillingDate = ""; selectedUploadTxIds.clear(); lastConfirmedCloudTs = 0; saveState(true); closeModal(); toggleDrawer(false); window.setTab("home"); showToast("כל הנתונים אופסו"); };
       };
 
       window.removeMember = function (id) { state.members = state.members.filter(function (m) { return m.id !== id; }); saveState(true); render(); };
@@ -1039,7 +1079,7 @@
                   '<span><strong>סה״כ הוצאות מצטבר (כולל דוחות):</strong> <span class="amount-expense">' + formatILS(all.expense) + '</span></span>' +
                   (all.uploadExpense > 0 ? '<span class="badge-soft" style="color:#3730a3;background:#eef2ff;">מדוחות אשראי: ' + formatILS(all.uploadExpense) + '</span>' : '') +
                 '</div>' +
-                (hasOtherMonthUpload ? '<button class="btn btn-sm btn-primary" onclick="openStatsForLastUpload()">צפה בחודש של הדוח בסטטיסטיקות</button>' : '') +
+                (hasOtherMonthUpload ? '<button class="btn btn-sm btn-primary" onclick="openStatsForLastUpload()">צפה בחודש החיוב בסטטיסטיקות</button>' : '') +
               '</div>' +
             '</div>' +
             '<div class="card"><h2>תנועות אחרונות</h2>' + (recent.length ? '<div class="tx-list">' + recent.map(function (t) { return '<div class="tx-item"><div class="row">' + catChip(t.category) + '<strong>' + escapeHtml(t.description || "") + '</strong><span style="color:var(--muted);font-size:0.84rem;">' + escapeHtml(t.date) + ' · ' + escapeHtml(memberName(t.memberId)) + '</span>' + (t.fromUpload ? '<span class="badge-soft" style="color:#3730a3;background:#eef2ff;">יובא מקובץ</span>' : '') + (t.fromRecurring ? '<span class="badge-soft" style="color:#0369a1;background:#e0f2fe;">קבועה אוטומטית</span>' : '') + (t.fromScheduled ? '<span class="badge-soft" style="color:#92400e;background:#fef3c7;">מתוזמן</span>' : '') + '</div><div class="' + (t.type === "income" ? "amount-income" : "amount-expense") + '">' + (t.type === "income" ? "+" : "-") + formatILS(t.amount) + '</div></div>'; }).join("") + '</div>' : '<p style="color:var(--muted);">אין עדיין תנועות.</p>') + '</div>';
@@ -1065,7 +1105,7 @@
               const isChecked = t.fromUpload && selectedUploadTxIds.has(t.id);
               return '<div class="tx-item"><div class="row">' +
                 (t.fromUpload ? '<input type="checkbox" ' + (isChecked ? 'checked' : '') + ' onchange="toggleUploadTxSelection(\'' + t.id + '\', this.checked)" title="בחר למחיקה" style="width:18px;height:18px;cursor:pointer;" />' : '') +
-                catChip(t.category) + '<strong>' + escapeHtml(t.description || "") + '</strong><span style="color:var(--muted);font-size:0.84rem;">' + escapeHtml(t.date) + '</span>' +
+                catChip(t.category) + '<strong>' + escapeHtml(t.description || "") + '</strong><span style="color:var(--muted);font-size:0.84rem;">חיוב: ' + escapeHtml(t.date) + '</span>' +
                 (t.fromUpload ? '<span class="badge-soft" style="color:#3730a3;background:#eef2ff;">יובא מקובץ</span>' : '') +
                 '</div><div class="row"><span class="' + (t.type === "income" ? "amount-income" : "amount-expense") + '">' + (t.type === "income" ? "+" : "-") + formatILS(t.amount) + '</span>' +
                 (!t.fromUpload ? '<button class="btn btn-sm btn-ghost" onclick="editManualTx(\'' + t.id + '\')">✏️ ערוך</button>' : '') +
@@ -1090,8 +1130,12 @@
           items.forEach(function (it) { if (it.type !== "income") countsByCat[it.category] = (countsByCat[it.category] || 0) + 1; });
           root.innerHTML = banner +
             '<div class="card"><div class="section-header-flex"><h2 style="margin:0;">העלאת דוח אשראי — תמונה, PDF או CSV</h2>' + (reportPreview ? '<button class="btn btn-sm btn-ghost" onclick="clearReportPreview()">נקה תצוגה</button>' : '') + '</div>' +
+              '<div class="form-grid" style="margin-bottom:12px;">' +
+                '<label class="field">תאריך חיוב כרטיס (לשיוך כל ההוצאות)<input type="date" id="billingDateInput" value="' + escapeHtml(uploadBillingDate) + '" /></label>' +
+                '<div style="display:flex;align-items:flex-end;"><button type="button" class="btn btn-primary btn-sm" id="applyBillingDateBtn">שייך דוח לתאריך החיוב</button></div>' +
+              '</div>' +
               '<div class="upload-box">' +
-                '<div style="font-weight:800;margin-bottom:8px;">בחר תמונה, PDF, CSV או TXT — המערכת תפענח, תסווג לקטגוריות ותכניס לנתונים</div>' +
+                '<div style="font-weight:800;margin-bottom:8px;">בחר תמונה, PDF, CSV או TXT — המערכת תזהה תאריך חיוב ותשייך את כל ההוצאות למועד החיוב</div>' +
                 '<input type="file" id="reportFileInput" accept=".csv,.tsv,.txt,text/csv,text/plain,image/*,.pdf,application/pdf" />' +
                 '<div class="upload-status">' + escapeHtml(uploadStatusMsg) + '</div>' +
                 '<div style="font-size:0.78rem;color:#475569;margin-top:6px;">סטטוס פענוח AI: ' + (getGeminiKey() ? 'Gemini AI פעיל ✓' : 'חסר מפתח Gemini — פתח ☰ והדבק מפתח AIza...') + '</div>' +
@@ -1103,7 +1147,7 @@
               '<div class="grid-2">' +
                 '<div class="card">' +
                   '<div class="section-header-flex"><h3 style="margin:0;">פילוח הוצאות לפי קטגוריה</h3><strong>סה״כ: ' + formatILS(total) + '</strong></div>' +
-                  (reportPreview.source ? '<div style="margin-bottom:10px;"><span class="badge-soft" style="color:#1e1b4b;background:#e0e7ff;">מקור: ' + escapeHtml(reportPreview.source) + '</span></div>' : '') +
+                  (reportPreview.source ? '<div style="margin-bottom:10px;"><span class="badge-soft" style="color:#1e1b4b;background:#e0e7ff;">מקור: ' + escapeHtml(reportPreview.source) + '</span>' + (uploadBillingDate ? ' <span class="badge-soft" style="color:#065f46;background:#d1fae5;">תאריך חיוב: ' + escapeHtml(uploadBillingDate) + '</span>' : '') + '</div>' : '') +
                   (incTotal > 0 ? '<div class="summary-cat-card" style="background:#ecfdf5;border-color:#a7f3d0;">' + catChip("הכנסה") + ' <strong class="amount-income" style="float:left;">+' + formatILS(incTotal) + '</strong></div>' : '') +
                   (entries.length ? entries.map(function (e) {
                     const pct = total ? Math.round((e[1] / total) * 100) : 0;
@@ -1116,7 +1160,7 @@
                 '</div>' +
                 '<div class="card">' +
                   '<h3>פירוט שורות שזוהו (' + items.length + ') — תיקון קטגוריה מעדכן מיד</h3>' +
-                  '<div style="overflow-x:auto;"><table class="breakdown-table"><thead><tr><th>תאריך</th><th>תיאור</th><th>קטגוריה</th><th>סכום</th></tr></thead><tbody>' +
+                  '<div style="overflow-x:auto;"><table class="breakdown-table"><thead><tr><th>עסקה</th><th>תיאור</th><th>קטגוריה</th><th>סכום</th></tr></thead><tbody>' +
                   items.map(function (it, idx) {
                     return '<tr>' +
                       '<td style="white-space:nowrap;color:var(--muted);font-size:0.8rem;">' + escapeHtml(it.date) + '</td>' +
@@ -1157,11 +1201,20 @@
         if (mp) mp.onclick = function () { statsMode = "personal"; render(); };
         document.querySelectorAll("[data-range]").forEach(function (b) { b.onclick = function () { statsRange = b.dataset.range; render(); }; });
 
+        const bdi = document.getElementById("billingDateInput");
+        if (bdi) bdi.onchange = function (e) { uploadBillingDate = normalizeDateToISO(e.target.value); };
+        const abdb = document.getElementById("applyBillingDateBtn");
+        if (abdb) abdb.onclick = function () {
+          const val = (document.getElementById("billingDateInput") && document.getElementById("billingDateInput").value) || "";
+          if (!val) { showToast("בחר תאריך חיוב קודם"); return; }
+          window.applyBillingDateToLastUpload(val);
+        };
+
         const fi = document.getElementById("reportFileInput");
         if (fi) fi.onchange = async function (e) {
           const file = e.target.files && e.target.files[0]; if (!file) return;
           uploadStatusMsg = "מפענח ומחלק לקטגוריות את " + file.name + "..."; render();
-          let parsed = { items: [], summary: {}, textPreview: "", source: "" };
+          let parsed = { items: [], summary: {}, billingDate: "", textPreview: "", source: "" };
           let parseErr = "";
           try {
             parsed = await parseUploadedFileSmart(file);
@@ -1169,14 +1222,18 @@
             parseErr = err && err.message ? err.message : "שגיאה בפענוח";
             uploadStatusMsg = "שגיאה בפענוח " + file.name + ": " + parseErr;
           }
+          const manualBilling = (document.getElementById("billingDateInput") && normalizeDateToISO(document.getElementById("billingDateInput").value)) || "";
+          const detectedBilling = normalizeDateToISO(parsed.billingDate) || manualBilling;
+          uploadBillingDate = detectedBilling;
+
           const dataUrl = (file.type && file.type.startsWith("image/") && file.size < 1500000)
             ? await new Promise(function (res) { const r = new FileReader(); r.onload = function () { res(String(r.result || "")); }; r.onerror = function () { res(""); }; r.readAsDataURL(file); })
             : "";
           state.files.unshift({ id: "f_" + Date.now(), name: file.name, type: file.type, size: file.size || 0, uploadedAt: new Date().toLocaleString("he-IL"), dataUrl: dataUrl, textPreview: parsed.textPreview || "" });
           reportPreview = { fileName: file.name, source: parsed.source || "", items: parsed.items || [], summary: parsed.summary || {} };
           if (parsed.items && parsed.items.length) {
-            const res = commitItemsToTransactions(parsed.items);
-            uploadStatusMsg = "פוענח (" + (parsed.source || "אוטומטי") + ") והוכנסו " + res.added + " תנועות לנתונים ולסטטיסטיקות" + (res.skipped ? " (" + res.skipped + " כפילויות דולגו)" : "") + ".";
+            const res = commitItemsToTransactions(parsed.items, detectedBilling);
+            uploadStatusMsg = "פוענח (" + (parsed.source || "אוטומטי") + ") והוכנסו " + res.added + " תנועות" + (res.billingDate ? " לשיוך בחיוב " + res.billingDate : "") + (res.skipped ? " (" + res.skipped + " כפילויות דולגו)" : "") + ".";
             showToast("הוכנסו " + res.added + " תנועות");
           } else if (!parseErr) {
             uploadStatusMsg = "הקובץ נשמר בארכיון, אך לא זוהו תנועות.";
@@ -1186,10 +1243,11 @@
         const pb = document.getElementById("parsePastedBtn");
         if (pb) pb.onclick = function () {
           const parsed = parseReportText(document.getElementById("pasteReportText").value || "");
+          const manualBilling = (document.getElementById("billingDateInput") && normalizeDateToISO(document.getElementById("billingDateInput").value)) || uploadBillingDate;
           reportPreview = { fileName: "הדבקת דוח", source: "טקסט מודבק", items: parsed.items, summary: parsed.summary };
           if (parsed.items.length) {
-            const res = commitItemsToTransactions(parsed.items);
-            uploadStatusMsg = "פולחו והוכנסו " + res.added + " תנועות לנתונים ולסטטיסטיקות" + (res.skipped ? " (" + res.skipped + " כפילויות דולגו)" : "") + ".";
+            const res = commitItemsToTransactions(parsed.items, manualBilling);
+            uploadStatusMsg = "פולחו והוכנסו " + res.added + " תנועות" + (res.billingDate ? " לשיוך בחיוב " + res.billingDate : "") + (res.skipped ? " (" + res.skipped + " כפילויות דולגו)" : "") + ".";
             saveState(true); showToast("הוכנסו " + res.added + " תנועות");
           } else {
             uploadStatusMsg = "לא זוהו שורות עם סכום.";
@@ -1200,7 +1258,9 @@
           s.onchange = function () {
             const idx = Number(s.dataset.idx);
             const it = reportPreview.items[idx];
-            const oldHash = [normalizeDateToISO(it.date), Number(it.amount).toFixed(2), (it.description || "").trim()].join("|");
+            const origDate = normalizeDateToISO(it.date) || todayISO();
+            const finalDate = uploadBillingDate || origDate;
+            const oldHash = [finalDate, origDate, Number(it.amount).toFixed(2), (it.description || "").trim()].join("|");
             it.category = s.value;
             it.type = s.value === "הכנסה" ? "income" : "expense";
             it.reason = "עודכן ידנית";
