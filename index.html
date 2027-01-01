@@ -898,7 +898,7 @@
 
       window.openResetConfirmModal = function () {
         openModal('<h3 style="color:#9f1239;">אישור איפוס מלא</h3><p style="color:#334155;margin:10px 0 16px;">האם אתה בטוח שברצונך למחוק את כל התנועות, המשתתפים, ההוצאות הקבועות, התשלומים, התזמונים והקבצים?</p><div class="row" style="justify-content:flex-end;"><button type="button" class="btn btn-ghost" onclick="closeModal()">ביטול</button><button type="button" class="btn btn-danger" id="confirmResetBtn">כן, אפס הכל</button></div>');
-        document.getElementById("confirmResetBtn").onclick = function () { state = defaultState(); lastConfirmedCloudTs = 0; saveState(true); closeModal(); toggleDrawer(false); window.setTab("home"); showToast("כל הנתונים אופסו"); };
+        document.getElementById("confirmResetBtn").onclick = function () { state = defaultState(); selectedUploadTxIds.clear(); lastConfirmedCloudTs = 0; saveState(true); closeModal(); toggleDrawer(false); window.setTab("home"); showToast("כל הנתונים אופסו"); };
       };
 
       window.removeMember = function (id) { state.members = state.members.filter(function (m) { return m.id !== id; }); saveState(true); render(); };
@@ -924,12 +924,23 @@
         };
       };
 
+      function persistAfterCashDelete(toastMsg) {
+        const ts = Date.now();
+        state.updatedAt = ts;
+        lastConfirmedCloudTs = Math.max(lastConfirmedCloudTs, ts);
+        saveLocal();
+        updateChrome();
+        pushCloud();
+        render();
+        showToast(toastMsg);
+      }
+
       // מחיקה מותרת רק מתוך חלון "הכנסות / הוצאות" (activeTab === "cash")
       window.deleteTxFromCash = function (id) {
         if (activeTab !== "cash") return;
         state.transactions = state.transactions.filter(function (x) { return x.id !== id; });
         selectedUploadTxIds.delete(id);
-        saveState(true); render(); showToast("התנועה נמחקה");
+        persistAfterCashDelete("התנועה נמחקה");
       };
       window.toggleUploadTxSelection = function (id, checked) {
         if (activeTab !== "cash") return;
@@ -937,13 +948,24 @@
         else selectedUploadTxIds.delete(id);
         render();
       };
+      window.selectAllUploadTxs = function (selectAll) {
+        if (activeTab !== "cash") return;
+        selectedUploadTxIds.clear();
+        if (selectAll) {
+          state.transactions.forEach(function (t) {
+            if (t.fromUpload) selectedUploadTxIds.add(t.id);
+          });
+        }
+        render();
+      };
       window.deleteSelectedUploadTxs = function () {
         if (activeTab !== "cash") return;
-        const count = selectedUploadTxIds.size;
-        if (!count) return;
-        state.transactions = state.transactions.filter(function (x) { return !selectedUploadTxIds.has(x.id); });
+        const ids = Array.from(selectedUploadTxIds);
+        if (!ids.length) return;
+        const idSet = new Set(ids);
+        state.transactions = state.transactions.filter(function (x) { return !idSet.has(x.id); });
         selectedUploadTxIds.clear();
-        saveState(true); render(); showToast("נמחקו " + count + " תנועות שנבחרו מהקובץ");
+        persistAfterCashDelete("נמחקו " + ids.length + " תנועות שנבחרו מהקובץ");
       };
 
       window.previewFile = function (id) {
@@ -1016,9 +1038,18 @@
           const allTxs = state.transactions.slice().sort(function (a, b) { return (b.date || "").localeCompare(a.date || ""); });
           const uploadTxs = allTxs.filter(function (t) { return !!t.fromUpload; });
           const selectedCount = uploadTxs.filter(function (t) { return selectedUploadTxIds.has(t.id); }).length;
+          const uploadActionBar = uploadTxs.length
+            ? '<div class="row">' +
+                '<button class="btn btn-sm btn-ghost" onclick="selectAllUploadTxs(true)">בחר הכל מהקובץ (' + uploadTxs.length + ')</button>' +
+                (selectedCount ? '<button class="btn btn-sm btn-ghost" onclick="selectAllUploadTxs(false)">נקה בחירה</button>' : '') +
+                '<button class="btn btn-sm btn-danger" onclick="deleteSelectedUploadTxs()" ' +
+                  (selectedCount ? '' : 'disabled style="opacity:0.45;cursor:not-allowed;"') +
+                '>🗑️ מחק נבחרים מהקובץ (' + selectedCount + ')</button>' +
+              '</div>'
+            : '';
           root.innerHTML = banner +
             '<div class="card"><h2>הוספת הוצאה או הכנסה</h2><form id="cashForm" class="form-grid"><label class="field">סוג<select id="txType" class="field-input"><option value="expense">הוצאה</option><option value="income">הכנסה</option></select></label><label class="field">סכום (₪)<input type="number" id="txAmount" min="0.01" step="0.01" required /></label><label class="field">קטגוריה<select id="txCategory" class="field-input">' + CATEGORIES.map(function (c) { return '<option value="' + c.id + '">' + c.icon + ' ' + c.id + '</option>'; }).join("") + '</select></label><label class="field">תאריך<input type="date" id="txDate" value="' + todayISO() + '" required /></label><label class="field">משתתף<select id="txMember" class="field-input"><option value="">משותף</option>' + state.members.map(function (m) { return '<option value="' + m.id + '"' + (m.id === state.activeMemberId ? " selected" : "") + '>' + escapeHtml(m.name) + '</option>'; }).join("") + '</select></label><label class="field">תיאור<input type="text" id="txDesc" /></label><div style="grid-column:1/-1;"><button type="submit" class="btn btn-primary">שמור תנועה</button></div></form></div>' +
-            '<div class="card"><div class="section-header-flex"><h2 style="margin:0;">ניהול ומחיקת הכנסות והוצאות (כולל פריטים מקובץ)</h2>' + (uploadTxs.length ? '<button class="btn btn-sm btn-danger" onclick="deleteSelectedUploadTxs()" ' + (selectedCount ? '' : 'disabled style="opacity:0.45;cursor:not-allowed;"') + '>🗑️ מחק נבחרים מהקובץ (' + selectedCount + ')</button>' : '') + '</div>' +
+            '<div class="card"><div class="section-header-flex"><h2 style="margin:0;">ניהול ומחיקת הכנסות והוצאות (כולל פריטים מקובץ)</h2>' + uploadActionBar + '</div>' +
             (allTxs.length ? '<div class="tx-list">' + allTxs.map(function (t) {
               const isChecked = t.fromUpload && selectedUploadTxIds.has(t.id);
               return '<div class="tx-item"><div class="row">' +
