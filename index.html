@@ -679,51 +679,56 @@
         return btoa(binary);
       }
 
+      async function callGeminiModel(modelName, key, mime, base64, prompt) {
+        const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + modelName + ":generateContent?key=" + encodeURIComponent(key), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: base64 } }] }],
+            generationConfig: { temperature: 0 }
+          })
+        });
+        if (!res.ok) {
+          let detail = "";
+          try { const errJson = await res.json(); detail = (errJson && errJson.error && errJson.error.message) || ""; } catch {}
+          throw new Error(modelName + " (" + res.status + ")" + (detail ? ": " + detail : ""));
+        }
+        const data = await res.json();
+        const rawText = (((data.candidates || [])[0] || {}).content || {}).parts?.[0]?.text || "[]";
+        const cleaned = rawText.replace(/```json|```/gi, "").trim();
+        const firstBracket = cleaned.indexOf("[");
+        const lastBracket = cleaned.lastIndexOf("]");
+        const jsonSlice = (firstBracket !== -1 && lastBracket !== -1) ? cleaned.slice(firstBracket, lastBracket + 1) : cleaned;
+        const arr = JSON.parse(jsonSlice);
+        if (!Array.isArray(arr)) throw new Error("פורמט JSON לא תקין");
+        return arr;
+      }
+
       async function parseWithGemini(file) {
         const key = getGeminiKey();
         if (!key) return null;
         const base64 = await fileToBase64(file);
         const mime = file.type || (/\.pdf$/i.test(file.name) ? "application/pdf" : "image/jpeg");
         const prompt =
-          "אתה מנתח דוחות אשראי, קבלות וצילומי מסך בנקאיים בעברית. סרוק את המסמך מלמעלה למטה וחלץ את כל שורות ההוצאות, התשלומים, העמלות וההכנסות — אל תדלג על שורות קטנות ואל תקצר. " +
-          "דלג רק על כותרות טבלה, מספרי כרטיס ושורות סיכום/יתרה כוללת. " +
-          "לכל שורה החזר: date (YYYY-MM-DD, אם חסר תאריך לשורה השתמש בתאריך האחרון שמופיע בדוח), description (שם בית עסק או תיאור נקי), amount (מספר חיובי), type (expense או income), category (מהרשימה בלבד), reason (2-4 מילים).";
-        const responseSchema = {
-          type: "ARRAY",
-          items: {
-            type: "OBJECT",
-            properties: {
-              date: { type: "STRING" },
-              description: { type: "STRING" },
-              amount: { type: "NUMBER" },
-              type: { type: "STRING", enum: ["expense", "income"] },
-              category: { type: "STRING", enum: CATEGORY_IDS },
-              reason: { type: "STRING" }
-            },
-            required: ["description", "amount", "type", "category"]
+          "קרא את התמונה/מסמך של דוח האשראי או הקבלות וחלץ את כל השורות של הוצאות, תשלומים, עמלות והכנסות — בלי לדלג על אף שורה ובלי לקצר. " +
+          "החזר JSON בלבד (מערך של אובייקטים) בפורמט הזה בדיוק: " +
+          '[{"date":"YYYY-MM-DD","description":"שם בית עסק","amount":123.45,"type":"expense","category":"מזון","reason":"קצר"}] ' +
+          "קטגוריות אפשריות בלבד: " + CATEGORY_IDS.join(", ") + ". " +
+          "אם סוג השורה הוא הכנסה/זיכוי השתמש ב-type: \"income\". דלג רק על כותרות, מספרי כרטיס ושורות סיכום סופיות.";
+
+        const models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+        let arr = null, usedModel = "", lastErr = null;
+        for (let i = 0; i < models.length; i++) {
+          try {
+            arr = await callGeminiModel(models[i], key, mime, base64, prompt);
+            usedModel = models[i];
+            break;
+          } catch (err) {
+            lastErr = err;
           }
-        };
-        const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(key), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: base64 } }] }],
-            generationConfig: {
-              temperature: 0,
-              responseMimeType: "application/json",
-              responseSchema: responseSchema
-            }
-          })
-        });
-        if (!res.ok) {
-          let detail = "";
-          try { const errJson = await res.json(); detail = (errJson && errJson.error && errJson.error.message) || ""; } catch {}
-          throw new Error("Gemini API " + res.status + (detail ? ": " + detail : ""));
         }
-        const data = await res.json();
-        const rawText = (((data.candidates || [])[0] || {}).content || {}).parts?.[0]?.text || "[]";
-        const arr = JSON.parse(rawText.replace(/```json|```/g, "").trim());
-        if (!Array.isArray(arr)) return [];
+        if (!arr) throw lastErr || new Error("כשל בפענוח Gemini");
+
         const items = arr.map(function (x) {
           const desc = String(x.description || "").trim() || "תנועה מדוח";
           const cat = normalizeCategoryName(x.category, desc);
@@ -734,12 +739,12 @@
             amount: Math.abs(Number(x.amount || 0)),
             category: cat,
             type: type,
-            reason: String(x.reason || "סיווג Gemini").trim()
+            reason: String(x.reason || "Gemini").trim()
           };
         }).filter(function (x) { return x.amount > 0; });
         const summary = {};
         rebuildSummaryFromItems(items, summary);
-        return { items: items, summary: summary, source: "Gemini AI (מלא)" };
+        return { items: items, summary: summary, source: "Gemini (" + usedModel + ")" };
       }
 
       async function extractPdfTextFallback(file) {
@@ -756,13 +761,6 @@
           out += tc.items.map(function (it) { return it.str; }).join(" ") + "\n";
         }
         return out;
-      }
-
-      async function extractImageOcrFallback(file) {
-        await loadScriptOnce("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js");
-        if (!window.Tesseract) return "";
-        const r = await window.Tesseract.recognize(file, "heb+eng");
-        return (r && r.data && r.data.text) || "";
       }
 
       async function readTextFileSmart(file) {
@@ -784,18 +782,12 @@
           return Object.assign(p, { textPreview: text.slice(0, 600), source: "CSV/טקסט" });
         }
         if (isPdf || isImg) {
-          let aiError = "";
-          try {
-            const aiRes = await parseWithGemini(file);
-            if (aiRes && aiRes.items.length) return Object.assign(aiRes, { textPreview: "פוענח וסווג באמצעות Gemini AI" });
-          } catch (err) {
-            aiError = err && err.message ? err.message : "שגיאת Gemini";
-            console.warn("Gemini fallback:", err);
+          const key = getGeminiKey();
+          if (!key) {
+            throw new Error("חסר מפתח Gemini AI — פתח תפריט ☰, הדבק מפתח AIza... ולחץ שמור");
           }
-          const fallbackText = isPdf ? await extractPdfTextFallback(file) : await extractImageOcrFallback(file);
-          const p = parseReportText(fallbackText);
-          const srcLabel = (isPdf ? "PDF.js" : "OCR מקומי (עלול לפספס שורות)") + (aiError ? " — " + aiError : "");
-          return Object.assign(p, { textPreview: fallbackText.slice(0, 600), source: srcLabel });
+          const aiRes = await parseWithGemini(file);
+          return Object.assign(aiRes, { textPreview: "פוענח וסווג באמצעות Gemini AI" });
         }
         return { items: [], summary: {}, textPreview: "", source: "לא נתמך" };
       }
@@ -1094,7 +1086,7 @@
                 '<div style="font-weight:800;margin-bottom:8px;">בחר תמונה, PDF, CSV או TXT — המערכת תפענח, תסווג לקטגוריות ותכניס לנתונים</div>' +
                 '<input type="file" id="reportFileInput" accept=".csv,.tsv,.txt,text/csv,text/plain,image/*,.pdf,application/pdf" />' +
                 '<div class="upload-status">' + escapeHtml(uploadStatusMsg) + '</div>' +
-                '<div style="font-size:0.78rem;color:#475569;margin-top:6px;">סטטוס פענוח AI: ' + (getGeminiKey() ? 'Gemini AI פעיל ✓' : 'ללא מפתח Gemini — מומלץ להוסיף מפתח ב-☰ כדי שלא יפספס שורות בתמונות') + '</div>' +
+                '<div style="font-size:0.78rem;color:#475569;margin-top:6px;">סטטוס פענוח AI: ' + (getGeminiKey() ? 'Gemini AI פעיל ✓' : 'חסר מפתח Gemini — פתח ☰ והדבק מפתח AIza...') + '</div>' +
                 (reportPreview ? '<div class="row" style="justify-content:center;margin-top:8px;"><button class="btn btn-primary btn-sm" onclick="window.setTab(\'cash\')">מחיקת פריטים ב-הכנסות / הוצאות</button><button class="btn btn-ghost btn-sm" onclick="window.setTab(\'stats\')">עבור לסטטיסטיקות</button></div>' : '') +
               '</div>' +
               '<div style="margin-top:12px;"><label class="field">או הדבק שורות מתוך הדוח<textarea id="pasteReportText" class="field-input" rows="3" placeholder="01/01/2027 זארה ביגוד 280&#10;02/01/2027 שופרסל 410"></textarea></label><button class="btn btn-primary btn-sm" id="parsePastedBtn" style="margin-top:8px;">פלח והכנס לנתונים</button></div>' +
@@ -1162,10 +1154,12 @@
           const file = e.target.files && e.target.files[0]; if (!file) return;
           uploadStatusMsg = "מפענח ומחלק לקטגוריות את " + file.name + "..."; render();
           let parsed = { items: [], summary: {}, textPreview: "", source: "" };
+          let parseErr = "";
           try {
             parsed = await parseUploadedFileSmart(file);
           } catch (err) {
-            uploadStatusMsg = "שגיאה בפענוח " + file.name + ": " + (err && err.message ? err.message : "נסה שוב");
+            parseErr = err && err.message ? err.message : "שגיאה בפענוח";
+            uploadStatusMsg = "שגיאה בפענוח " + file.name + ": " + parseErr;
           }
           const dataUrl = (file.type && file.type.startsWith("image/") && file.size < 1500000)
             ? await new Promise(function (res) { const r = new FileReader(); r.onload = function () { res(String(r.result || "")); }; r.onerror = function () { res(""); }; r.readAsDataURL(file); })
@@ -1176,8 +1170,8 @@
             const res = commitItemsToTransactions(parsed.items);
             uploadStatusMsg = "פוענח (" + (parsed.source || "אוטומטי") + ") והוכנסו " + res.added + " תנועות לנתונים ולסטטיסטיקות" + (res.skipped ? " (" + res.skipped + " כפילויות דולגו)" : "") + ".";
             showToast("הוכנסו " + res.added + " תנועות");
-          } else if (!uploadStatusMsg.startsWith("שגיאה")) {
-            uploadStatusMsg = "הקובץ נשמר בארכיון, אך לא זוהו תנועות. הוסף מפתח Gemini ב-☰ או הדבק טקסט.";
+          } else if (!parseErr) {
+            uploadStatusMsg = "הקובץ נשמר בארכיון, אך לא זוהו תנועות.";
           }
           saveState(true); render(); try { e.target.value = ""; } catch {}
         };
