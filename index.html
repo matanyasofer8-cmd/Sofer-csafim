@@ -373,6 +373,7 @@
       let statsMode = "shared";
       let reportPreview = null;
       let uploadStatusMsg = "";
+      let selectedUploadTxIds = new Set();
       let lastConfirmedCloudTs = 0;
       let isPushing = false, isPulling = false, pendingPush = false;
       let trendBuckets = [];
@@ -922,12 +923,29 @@
           saveState(true); closeModal(); render(); showToast("התנועה עודכנה");
         };
       };
-      window.deleteManualTx = function (id) {
-        const t = state.transactions.find(function (x) { return x.id === id; });
-        if (!t || t.fromUpload) return;
+
+      // מחיקה מותרת רק מתוך חלון "הכנסות / הוצאות" (activeTab === "cash")
+      window.deleteTxFromCash = function (id) {
+        if (activeTab !== "cash") return;
         state.transactions = state.transactions.filter(function (x) { return x.id !== id; });
+        selectedUploadTxIds.delete(id);
         saveState(true); render(); showToast("התנועה נמחקה");
       };
+      window.toggleUploadTxSelection = function (id, checked) {
+        if (activeTab !== "cash") return;
+        if (checked) selectedUploadTxIds.add(id);
+        else selectedUploadTxIds.delete(id);
+        render();
+      };
+      window.deleteSelectedUploadTxs = function () {
+        if (activeTab !== "cash") return;
+        const count = selectedUploadTxIds.size;
+        if (!count) return;
+        state.transactions = state.transactions.filter(function (x) { return !selectedUploadTxIds.has(x.id); });
+        selectedUploadTxIds.clear();
+        saveState(true); render(); showToast("נמחקו " + count + " תנועות שנבחרו מהקובץ");
+      };
+
       window.previewFile = function (id) {
         const f = state.files.find(function (x) { return x.id === id; });
         if (!f) return;
@@ -995,8 +1013,22 @@
         } else if (activeTab === "members") {
           root.innerHTML = banner + '<div class="card"><div class="section-header-flex"><h2 style="margin:0;">משתתפים (' + (PURPOSE_LABELS[state.purpose] || "זוג") + ')</h2>' + (canAddMember() ? '<button class="btn btn-primary" onclick="openAddMemberModal()">+ הצטרף / הוסף משתתף</button>' : '') + '</div><div class="tx-list">' + state.members.map(function (m) { return '<div class="tx-item"><strong>' + escapeHtml(m.name) + '</strong><button class="btn btn-sm btn-danger" onclick="removeMember(\'' + m.id + '\')">הסר</button></div>'; }).join("") + '</div></div>';
         } else if (activeTab === "cash") {
-          const manualTxs = state.transactions.filter(function (t) { return !t.fromUpload; }).sort(function (a, b) { return (b.date || "").localeCompare(a.date || ""); });
-          root.innerHTML = banner + '<div class="card"><h2>הוספת הוצאה או הכנסה</h2><form id="cashForm" class="form-grid"><label class="field">סוג<select id="txType" class="field-input"><option value="expense">הוצאה</option><option value="income">הכנסה</option></select></label><label class="field">סכום (₪)<input type="number" id="txAmount" min="0.01" step="0.01" required /></label><label class="field">קטגוריה<select id="txCategory" class="field-input">' + CATEGORIES.map(function (c) { return '<option value="' + c.id + '">' + c.icon + ' ' + c.id + '</option>'; }).join("") + '</select></label><label class="field">תאריך<input type="date" id="txDate" value="' + todayISO() + '" required /></label><label class="field">משתתף<select id="txMember" class="field-input"><option value="">משותף</option>' + state.members.map(function (m) { return '<option value="' + m.id + '"' + (m.id === state.activeMemberId ? " selected" : "") + '>' + escapeHtml(m.name) + '</option>'; }).join("") + '</select></label><label class="field">תיאור<input type="text" id="txDesc" /></label><div style="grid-column:1/-1;"><button type="submit" class="btn btn-primary">שמור תנועה</button></div></form></div><div class="card"><h2>עריכה או מחיקה של תנועות</h2>' + (manualTxs.length ? '<div class="tx-list">' + manualTxs.map(function (t) { return '<div class="tx-item"><div class="row">' + catChip(t.category) + '<strong>' + escapeHtml(t.description || "") + '</strong><span style="color:var(--muted);font-size:0.84rem;">' + escapeHtml(t.date) + '</span></div><div class="row"><span class="' + (t.type === "income" ? "amount-income" : "amount-expense") + '">' + (t.type === "income" ? "+" : "-") + formatILS(t.amount) + '</span><button class="btn btn-sm btn-ghost" onclick="editManualTx(\'' + t.id + '\')">✏️ ערוך</button><button class="btn btn-sm btn-danger" onclick="deleteManualTx(\'' + t.id + '\')">🗑️ מחק</button></div></div>'; }).join("") + '</div>' : '<p style="color:var(--muted);">אין תנועות ידניות.</p>') + '</div>';
+          const allTxs = state.transactions.slice().sort(function (a, b) { return (b.date || "").localeCompare(a.date || ""); });
+          const uploadTxs = allTxs.filter(function (t) { return !!t.fromUpload; });
+          const selectedCount = uploadTxs.filter(function (t) { return selectedUploadTxIds.has(t.id); }).length;
+          root.innerHTML = banner +
+            '<div class="card"><h2>הוספת הוצאה או הכנסה</h2><form id="cashForm" class="form-grid"><label class="field">סוג<select id="txType" class="field-input"><option value="expense">הוצאה</option><option value="income">הכנסה</option></select></label><label class="field">סכום (₪)<input type="number" id="txAmount" min="0.01" step="0.01" required /></label><label class="field">קטגוריה<select id="txCategory" class="field-input">' + CATEGORIES.map(function (c) { return '<option value="' + c.id + '">' + c.icon + ' ' + c.id + '</option>'; }).join("") + '</select></label><label class="field">תאריך<input type="date" id="txDate" value="' + todayISO() + '" required /></label><label class="field">משתתף<select id="txMember" class="field-input"><option value="">משותף</option>' + state.members.map(function (m) { return '<option value="' + m.id + '"' + (m.id === state.activeMemberId ? " selected" : "") + '>' + escapeHtml(m.name) + '</option>'; }).join("") + '</select></label><label class="field">תיאור<input type="text" id="txDesc" /></label><div style="grid-column:1/-1;"><button type="submit" class="btn btn-primary">שמור תנועה</button></div></form></div>' +
+            '<div class="card"><div class="section-header-flex"><h2 style="margin:0;">ניהול ומחיקת הכנסות והוצאות (כולל פריטים מקובץ)</h2>' + (uploadTxs.length ? '<button class="btn btn-sm btn-danger" onclick="deleteSelectedUploadTxs()" ' + (selectedCount ? '' : 'disabled style="opacity:0.45;cursor:not-allowed;"') + '>🗑️ מחק נבחרים מהקובץ (' + selectedCount + ')</button>' : '') + '</div>' +
+            (allTxs.length ? '<div class="tx-list">' + allTxs.map(function (t) {
+              const isChecked = t.fromUpload && selectedUploadTxIds.has(t.id);
+              return '<div class="tx-item"><div class="row">' +
+                (t.fromUpload ? '<input type="checkbox" ' + (isChecked ? 'checked' : '') + ' onchange="toggleUploadTxSelection(\'' + t.id + '\', this.checked)" title="בחר למחיקה" style="width:18px;height:18px;cursor:pointer;" />' : '') +
+                catChip(t.category) + '<strong>' + escapeHtml(t.description || "") + '</strong><span style="color:var(--muted);font-size:0.84rem;">' + escapeHtml(t.date) + '</span>' +
+                (t.fromUpload ? '<span class="badge-soft" style="color:#3730a3;background:#eef2ff;">יובא מקובץ</span>' : '') +
+                '</div><div class="row"><span class="' + (t.type === "income" ? "amount-income" : "amount-expense") + '">' + (t.type === "income" ? "+" : "-") + formatILS(t.amount) + '</span>' +
+                (!t.fromUpload ? '<button class="btn btn-sm btn-ghost" onclick="editManualTx(\'' + t.id + '\')">✏️ ערוך</button>' : '') +
+                '<button class="btn btn-sm btn-danger" onclick="deleteTxFromCash(\'' + t.id + '\')">🗑️ מחק</button></div></div>';
+            }).join("") + '</div>' : '<p style="color:var(--muted);">אין תנועות.</p>') + '</div>';
         } else if (activeTab === "personal") {
           const mId = state.activeMemberId || "__none__", tot = monthTotals(ym, mId);
           const list = state.activeMemberId ? state.transactions.filter(function (t) { return t.memberId === state.activeMemberId; }) : [];
@@ -1021,7 +1053,7 @@
                 '<input type="file" id="reportFileInput" accept=".csv,.tsv,.txt,text/csv,text/plain,image/*,.pdf,application/pdf" />' +
                 '<div class="upload-status">' + escapeHtml(uploadStatusMsg) + '</div>' +
                 '<div style="font-size:0.78rem;color:#475569;margin-top:6px;">סטטוס פענוח AI: ' + (getGeminiKey() ? 'Gemini AI פעיל ✓' : 'ללא מפתח Gemini (הוסף מפתח ב-☰ לדיוק גבוה בתמונות ו-PDF)') + '</div>' +
-                (reportPreview ? '<div class="row" style="justify-content:center;margin-top:8px;"><button class="btn btn-primary btn-sm" onclick="window.setTab(\'stats\')">עבור לסטטיסטיקות</button></div>' : '') +
+                (reportPreview ? '<div class="row" style="justify-content:center;margin-top:8px;"><button class="btn btn-primary btn-sm" onclick="window.setTab(\'cash\')">מחיקת פריטים ב-הכנסות / הוצאות</button><button class="btn btn-ghost btn-sm" onclick="window.setTab(\'stats\')">עבור לסטטיסטיקות</button></div>' : '') +
               '</div>' +
               '<div style="margin-top:12px;"><label class="field">או הדבק שורות מתוך הדוח<textarea id="pasteReportText" class="field-input" rows="3" placeholder="01/01/2027 זארה ביגוד 280&#10;02/01/2027 שופרסל 410"></textarea></label><button class="btn btn-primary btn-sm" id="parsePastedBtn" style="margin-top:8px;">פלח והכנס לנתונים</button></div>' +
             '</div>' +
