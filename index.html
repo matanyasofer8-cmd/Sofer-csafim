@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>שותפים לכסף — Sofer-Csafim</title>
+  <title>סופר כספים — Sofer-Csafim</title>
   <style>
     :root {
       --bg: #f4f6fb;
@@ -254,7 +254,7 @@
       <div class="header-right">
         <button class="hamburger-btn" id="openDrawerBtn" title="תפריט והגדרות" aria-label="תפריט והגדרות">☰</button>
         <div>
-          <h1 class="brand-title" id="appTitleDisplay">שותפים לכסף</h1>
+          <h1 class="brand-title" id="appTitleDisplay">סופר כספים</h1>
           <div class="brand-meta">
             <span class="pill" id="purposeBadge">זוג</span>
             <span class="pill" id="houseBadge">בית: HOME-SOFER</span>
@@ -295,7 +295,7 @@
       <label class="field">
         שם האפליקציה / שם משפחה
         <div class="row">
-          <input type="text" id="drawerAppNameInput" class="field-input" style="flex:1" placeholder="לדוגמה: משפחת צוקר" />
+          <input type="text" id="drawerAppNameInput" class="field-input" style="flex:1" placeholder="לדוגמה: סופר כספים" />
           <button class="btn btn-primary btn-sm" id="saveAppNameBtn">שמור שם</button>
         </div>
       </label>
@@ -348,7 +348,7 @@
       const STORAGE_KEY = "sofer_csafim_state_v4";
       const HOUSE_KEY = "sofer_csafim_house_v4";
       const GEMINI_KEY_STORAGE = "sofer_csafim_gemini_key_v1";
-      const DEFAULT_APP_NAME = "שותפים לכסף";
+      const DEFAULT_APP_NAME = "סופר כספים";
       const CATEGORIES = [
         { id: "מזון", color: "#059669", bg: "#ecfdf5", icon: "🛒" },
         { id: "דיור", color: "#4f46e5", bg: "#eef2ff", icon: "🏠" },
@@ -661,16 +661,6 @@
         return { added: added, skipped: skipped };
       }
 
-      function loadScriptOnce(src) {
-        return new Promise(function (resolve, reject) {
-          if (document.querySelector('script[src="' + src + '"]')) return resolve();
-          const s = document.createElement("script");
-          s.src = src; s.async = true;
-          s.onload = resolve; s.onerror = reject;
-          document.head.appendChild(s);
-        });
-      }
-
       async function fileToBase64(file) {
         const buf = await file.arrayBuffer();
         let binary = "";
@@ -716,7 +706,7 @@
           "קטגוריות אפשריות בלבד: " + CATEGORY_IDS.join(", ") + ". " +
           "אם סוג השורה הוא הכנסה/זיכוי השתמש ב-type: \"income\". דלג רק על כותרות, מספרי כרטיס ושורות סיכום סופיות.";
 
-        const models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
+        const models = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
         let arr = null, usedModel = "", lastErr = null;
         for (let i = 0; i < models.length; i++) {
           try {
@@ -745,22 +735,6 @@
         const summary = {};
         rebuildSummaryFromItems(items, summary);
         return { items: items, summary: summary, source: "Gemini (" + usedModel + ")" };
-      }
-
-      async function extractPdfTextFallback(file) {
-        await loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js");
-        const pdfjsLib = window.pdfjsLib;
-        if (!pdfjsLib) return "";
-        pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-        const buf = await file.arrayBuffer();
-        const doc = await pdfjsLib.getDocument({ data: buf }).promise;
-        let out = "";
-        for (let i = 1; i <= Math.min(doc.numPages, 15); i++) {
-          const page = await doc.getPage(i);
-          const tc = await page.getTextContent();
-          out += tc.items.map(function (it) { return it.str; }).join(" ") + "\n";
-        }
-        return out;
       }
 
       async function readTextFileSmart(file) {
